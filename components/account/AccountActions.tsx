@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { Feedback } from "./FormControls";
 export function Logout() {
@@ -19,5 +20,19 @@ export function Logout() {
     }
   }
 
-  return <><button type="button" disabled={busy} className="min-h-11 px-2 text-[14px] underline" onClick={logout}>Logout</button><Feedback>{message}</Feedback></>;
+  return (
+    <div className="flex max-w-36 flex-col items-end gap-2 sm:max-w-56">
+      <button
+        type="button"
+        disabled={busy}
+        aria-busy={busy}
+        className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white bg-transparent px-3 text-sm font-medium text-white transition-colors hover:bg-white/10 disabled:opacity-50 sm:px-4"
+        onClick={logout}
+      >
+        <LogOut size={16} strokeWidth={1.6} aria-hidden="true" />
+        Logout
+      </button>
+      <Feedback>{message}</Feedback>
+    </div>
+  );
 }

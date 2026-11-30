@@ -4,6 +4,7 @@ import seo from "@/data/site/seo.json";
 import type { Metadata } from "next";
 import SiteHeader from "@/components/SiteHeader";
 import SiteFooter from "@/components/SiteFooter";
+import PublicSiteLayout from "@/components/PublicSiteLayout";
 import "./globals.css";
 // Catalogue queries are scoped to the routes that consume them.
 // Preserve the in-progress authentication work's request-time rendering boundary.
@@ -29,9 +30,11 @@ export default function RootLayout({
   return (
     <html lang="en" className="scroll-pt-[100px]">
       <body>
-        <ShowroomContactProvider whatsappNumber={process.env.DCORHOME_WHATSAPP_NUMBER}><SiteHeader />
-        <main>{children}</main>
-        <SiteFooter /></ShowroomContactProvider>
+        <ShowroomContactProvider whatsappNumber={process.env.DCORHOME_WHATSAPP_NUMBER}>
+          <PublicSiteLayout header={<SiteHeader />} footer={<SiteFooter />}>
+            {children}
+          </PublicSiteLayout>
+        </ShowroomContactProvider>
       </body>
     </html>
   );

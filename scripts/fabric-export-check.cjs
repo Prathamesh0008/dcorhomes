@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 require('./auth-loader.cjs');
 const { prepareFabricExport } = require('../lib/server/fabric-export.ts');
+const { validateFabricRecord } = require('../lib/server/fabric-records.ts');
 const records = require('../data/catalogue/fabrics.json');
 (async () => {
   assert.ok(records.length >= 2);
@@ -15,5 +16,16 @@ const records = require('../data/catalogue/fabrics.json');
   await assert.rejects(() => prepareFabricExport(merged, ['missing']));
   const invalid = new Map([['broken', { record: { id: 'broken' }, status: 'draft' }]]);
   await assert.rejects(() => prepareFabricExport(invalid, ['broken']));
+  const name = 'draft-46c5b75d-c3f7-4632-8141-41a8ad03cb8f.png';
+  const draftPath = '/api/admin/fabric-images/' + name, reviewPath = '/images/catalogue/' + name;
+  const draft = structuredClone(records[0]);
+  draft.images.unshift(draftPath);
+  draft.colors[0].textureImage = draftPath;
+  await assert.rejects(() => validateFabricRecord(draft));
+  merged.set(draft.id, { record: draft, status: 'draft' });
+  const reviewed = (await prepareFabricExport(merged, [draft.id])).data.records[0];
+  assert.equal(reviewed.images[0], reviewPath);
+  assert.equal(reviewed.colors[0].textureImage, reviewPath);
+  assert.equal(draft.images[0], draftPath);
   console.log('PASS: complete catalogue and partial package preserve records; empty, duplicate, missing and invalid selections rejected.');
 })().catch(error => { console.error('FAIL:', error.message); process.exitCode = 1; });

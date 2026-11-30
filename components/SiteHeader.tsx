@@ -10,6 +10,7 @@ import AccountNavigation from '@/components/account/AccountNavigation';
 export { Brand } from "@/components/navigation/Brand";
 export default function SiteHeader() {
   const pathname = usePathname();
+  const sessionPath = (pathname === '/admin' || pathname.startsWith('/admin/')) && pathname !== '/admin/login' ? '/admin' : pathname;
   const [administrator, setAdministrator] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -19,7 +20,7 @@ export default function SiteHeader() {
       .then(result => { if (!controller.signal.aborted) setAdministrator(result?.user?.role === 'admin'); })
       .catch(() => { if (!controller.signal.aborted) setAdministrator(false); });
     return () => controller.abort();
-  }, [pathname]);
+  }, [sessionPath]);
   const [open, setOpen] = useState(false), [scrolled, setScrolled] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => { setOpen(false); requestAnimationFrame(() => toggle.current?.focus()); }, []);

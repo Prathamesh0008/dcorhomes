@@ -24,12 +24,15 @@ export async function enquiriesCollection() {
   const collection = (await mongoDatabase()).collection<EnquiryRecord>('enquiries');
   if (!indexes) indexes = (async () => {
     // Partial indexes leave every historical record and its indexes intact.
-    await collection.createIndex({ requestKey: 1 }, { name: 'customer_enquiry_request', unique: true, partialFilterExpression: { kind } });
-    await collection.createIndex({ reference: 1 }, { name: 'customer_enquiry_reference', unique: true, partialFilterExpression: { kind } });
-    await collection.createIndex({ kind: 1, status: 1, createdAt: -1, _id: -1 }, { name: 'customer_enquiry_status_date' });
-    await collection.createIndex({ kind: 1, 'notification.providerId': 1 }, { name: 'customer_enquiry_email' });
-    await collection.createIndex({ 'customerAcceptance.providerId': 1 }, { name: 'customer_acceptance_provider', sparse: true });
-    await collection.createIndex({ 'customerAcceptance.key': 1 }, { name: 'customer_acceptance_attempt', sparse: true });
+    await collection.createIndexes([
+      { key: { requestKey: 1 }, name: 'customer_enquiry_request', unique: true, partialFilterExpression: { kind } },
+      { key: { reference: 1 }, name: 'customer_enquiry_reference', unique: true, partialFilterExpression: { kind } },
+      { key: { kind: 1, status: 1, createdAt: -1, _id: -1 }, name: 'customer_enquiry_status_date' },
+      { key: { kind: 1, createdAt: -1, _id: -1 }, name: 'customer_enquiry_date' },
+      { key: { kind: 1, 'notification.providerId': 1 }, name: 'customer_enquiry_email' },
+      { key: { 'customerAcceptance.providerId': 1 }, name: 'customer_acceptance_provider', sparse: true },
+      { key: { 'customerAcceptance.key': 1 }, name: 'customer_acceptance_attempt', sparse: true },
+    ]);
   })().catch(error => { indexes = undefined; throw error; });
   await indexes;
   return collection;
@@ -68,6 +71,11 @@ export async function findEnquiry(id: unknown) {
   if (!record) throw new HttpError(404, 'Enquiry not found.');
   return record;
 }
+const summaryProjection = {
+  reference: 1, 'data.name': 1, 'data.email': 1, 'data.phone': 1, 'data.enquiryType': 1,
+  status: 1, createdAt: 1, updatedAt: 1, revision: 1, 'notification.state': 1,
+  'notification.attempts': 1, 'notification.failure': 1, 'notification.deliveryStatus': 1, 'notification.updatedAt': 1,
+} as const;
 export function enquirySummary(record: EnquiryRecord): EnquirySummary {
   const { state, attempts, failure, deliveryStatus, updatedAt } = record.notification;
   return { id: String(record._id), reference: record.reference, name: record.data.name, email: record.data.email, phone: record.data.phone,
@@ -116,11 +124,25 @@ export async function listEnquiries(params: URLSearchParams) {
           { case: { $regexMatch: { input: { $ifNull: ['$data.name', ''] }, regex: { $literal: escapedSearch }, options: 'i' } }, then: 1 },
         ], default: 2 } } } },
         { $sort: { _nameMatchRank: 1, createdAt: -1, _id: -1 } },
-        { $skip: (page - 1) * 25 }, { $limit: 25 },
+        { $skip: (page - 1) * 25 }, { $limit: 25 }, { $project: summaryProjection },
       ]).toArray()
-    : collection.find(query).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 25).limit(25).toArray();
-  const [records, total] = await Promise.all([recordsQuery, collection.countDocuments(query)]);
-  return { enquiries: records.map(enquirySummary), total, page, pages: Math.max(1, Math.ceil(total / 25)) };
+    : collection.find(query, { projection: summaryProjection }).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 25).limit(25).toArray();
+  const statsQuery = params.get('includeStats') === '1' ? collection.aggregate<{ _id: string; count: number }>([
+    { $match: { kind } }, { $group: { _id: '$status', count: { $sum: 1 } } },
+  ]).toArray().then(rows => {
+    const counts = new Map(rows.map(({ _id, count }) => [_id, count]));
+    return {
+      total: rows.reduce((total, row) => total + row.count, 0),
+      pending: counts.get('pending') || 0,
+      accepted: counts.get('accepted') || 0,
+      completed: counts.get('completed') || 0,
+    };
+  }) : undefined;
+  const [records, stats, count] = await Promise.all([
+    recordsQuery, statsQuery, statsQuery && Object.keys(query).length === 1 ? undefined : collection.countDocuments(query),
+  ]);
+  const total = count ?? stats?.total ?? 0;
+  return { enquiries: records.map(enquirySummary), total, page, pages: Math.max(1, Math.ceil(total / 25)), ...(stats ? { stats } : {}) };
 }
 export async function updateEnquiry(id: unknown, status: unknown, note: unknown, revision: unknown, actor: string) {
   if (!enquiryStatuses.includes(status as EnquiryStatus) || typeof note !== 'string' || note.length > 3000 || !Number.isInteger(revision)) throw new HttpError(400, 'Choose a valid status and a note up to 3000 characters.');

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { catalogueRecords, catalogueCategories } from '@/data/catalogue';
 import { fabricCategories, type FabricCategory } from '@/lib/curtains/categories';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
+import { draftImageName, fabricImagePaths } from '@/lib/fabric-images';
 import schema from '@/lib/curtains/supplier-catalogue.schema.json';
 import { HttpError } from './http';
 
@@ -17,30 +18,30 @@ export async function saveFabricRecords(_records: FabricRecord[], _operation: 'c
 }
 
 type Rule={type?:string|string[];const?:unknown;enum?:unknown[];minLength?:number;minItems?:number;pattern?:string;minimum?:number;maximum?:number;exclusiveMinimum?:number;required?:string[];properties?:Record<string,Rule>;items?:Rule};
-function validate(value:unknown,rule:Rule,at:string):void {
+function validate(value:unknown,rule:Rule,at:string,allowDraftImages:boolean):void {
  const bad=(message:string):never=>{throw new HttpError(400,`${at}: ${message}`);};
  if(value===undefined)return;
  if(rule.type&&!([rule.type].flat()).some(t=>t==='array'?Array.isArray(value):t==='null'?value===null:t==='object'?value!==null&&typeof value==='object'&&!Array.isArray(value):typeof value===t))bad('invalid type');
  if(rule.const!==undefined&&value!==rule.const)bad('invalid value');
  if(rule.enum&&!rule.enum.includes(value))bad('unsupported value');
- if(typeof value==='string'&&((rule.minLength&&value.length<rule.minLength)||(rule.pattern&&!new RegExp(rule.pattern).test(value))))bad('invalid text');
+ if(typeof value==='string'&&((rule.minLength&&value.length<rule.minLength)||(rule.pattern&&!new RegExp(rule.pattern).test(value)&&!(allowDraftImages&&rule.pattern==='^/(images/|api/catalogue/images/)'&&draftImageName(value)))))bad('invalid text');
  if(typeof value==='number'&&(!Number.isFinite(value)||(rule.minimum!=null&&value<rule.minimum)||(rule.maximum!=null&&value>rule.maximum)||(rule.exclusiveMinimum!=null&&value<=rule.exclusiveMinimum)))bad('number outside range');
- if(Array.isArray(value)){if(rule.minItems&&value.length<rule.minItems)bad('at least one entry required');value.forEach((v,i)=>validate(v,rule.items||{},`${at}[${i}]`));}
- else if(value&&typeof value==='object'){const object=value as Record<string,unknown>;for(const key of rule.required||[])if(object[key]===undefined)bad(`${key} is required`);for(const key of Object.keys(object))if(!rule.properties?.[key])bad(`unknown field ${key}`);for(const [key,sub]of Object.entries(rule.properties||{}))validate(object[key],sub,`${at}.${key}`);}
+ if(Array.isArray(value)){if(rule.minItems&&value.length<rule.minItems)bad('at least one entry required');value.forEach((v,i)=>validate(v,rule.items||{},`${at}[${i}]`,allowDraftImages));}
+ else if(value&&typeof value==='object'){const object=value as Record<string,unknown>;for(const key of rule.required||[])if(object[key]===undefined)bad(`${key} is required`);for(const key of Object.keys(object))if(!rule.properties?.[key])bad(`unknown field ${key}`);for(const [key,sub]of Object.entries(rule.properties||{}))validate(object[key],sub,`${at}.${key}`,allowDraftImages);}
 }
 async function imageExists(src:string) {
  if(!/^\/images\/[a-zA-Z0-9_./-]+\.(jpg|jpeg|png|webp|avif)$/.test(src))return false;
  const resolved=path.resolve('public','.'+src),root=path.resolve('public','images')+path.sep;
  return resolved.startsWith(root)&&existsSync(resolved);
 }
-export function validateFabricStructure(input:unknown): FabricRecord {
+export function validateFabricStructure(input:unknown, allowDraftImages = false): FabricRecord {
  // Null supplier fields mean unknown; availability intentionally keeps null.
  const cleaned=JSON.parse(JSON.stringify(input, (key,value)=>value===null&&key!=='available'?undefined:value));
- validate(cleaned,schema.items as Rule,'fabric');
+ validate(cleaned,schema.items as Rule,'fabric',allowDraftImages);
  return cleaned as FabricRecord;
 }
-export async function validateFabricRecord(input:unknown): Promise<FabricRecord> {
- const f=validateFabricStructure(input);
+export async function validateFabricRecord(input:unknown, { allowDraftImages = false } = {}): Promise<FabricRecord> {
+ const f=validateFabricStructure(input, allowDraftImages);
  if(f.publishedAt&&!Number.isFinite(Date.parse(f.publishedAt)))throw new HttpError(400,'Use a valid ISO publication date.');
  if(f.technicalSheet){const root=path.resolve('public/documents')+path.sep,target=path.resolve('public','.'+f.technicalSheet);if(!target.startsWith(root)||!existsSync(target))throw new HttpError(400,'Technical sheet must be an existing authorized PDF in public/documents.');}
  if(f.slug!==f.id)throw new HttpError(400,'Use the stable fabric ID as the slug.');
@@ -52,8 +53,7 @@ export async function validateFabricRecord(input:unknown): Promise<FabricRecord>
  if(f.active!==false&&!f.colors.some(c=>c.active!==false&&c.available!==false))throw new HttpError(400,'Keep at least one selectable shade, or deactivate the fabric.');
  if(f.colors.some(c=>c.active!==false&&c.available===true&&![c.mainImage,c.textureImage,c.drapedImage,c.swatchImage,c.digitalPreviewImage,...(c.images||[])].some(Boolean)))throw new HttpError(400,'Add a shade photograph or digital preview before marking a shade available.');
  if(f.pricePerMetre!=null&&!f.currency)throw new HttpError(400,'Price needs a currency.');
- const images=[...f.images,...f.colors.flatMap(c=>[c.swatchImage,c.mainImage,c.textureImage,c.drapedImage,c.digitalPreviewImage,c.digitalSwatchImage,...(c.images||[]),...(c.digitalPreviewImages||[])])].filter((x):x is string=>Boolean(x));
- for(const src of images)if(!(await imageExists(src)))throw new HttpError(400,'Every image must be an existing local or authenticated-admin-uploaded public catalogue asset.');
+ for(const src of fabricImagePaths(f))if(!(allowDraftImages && draftImageName(src)) && !(await imageExists(src)))throw new HttpError(400,'Every image must be an existing catalogue asset or a private fabric draft upload.');
  return f;
 }
 export function validateCategory(value:unknown): FabricCategory {

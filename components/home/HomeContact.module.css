@@ -1,4 +1,4 @@
-.section {
+/* .section {
   overflow: hidden;
   background:
     radial-gradient(ellipse clamp(24rem, 60vw, 57rem) 17rem at -4% 124%, transparent 98.8%, rgb(255 218 158 / 53%) 99.4%, transparent 100%),
@@ -7,4 +7,30 @@
     radial-gradient(ellipse at 70% -8%, rgb(255 247 224 / 44%), transparent 61%),
     radial-gradient(ellipse at 24% 79%, rgb(255 227 193 / 27%), transparent 55%),
     linear-gradient(90deg, #B66A24, #E6A052 34%, #F4C58C 67%, #FFE3C1);
+} */
+
+.section {
+  overflow: hidden;
+  background: #263C30;
+  color: #FFFFFF;
+}
+
+/* Small heading */
+.section p {
+  color: #C4B38C;
+}
+
+/* Main heading */
+.section h2 {
+  color: #FFFFFF;
+}
+
+/* Italic heading */
+.section h2 em {
+  color: #C4B38C;
+}
+
+/* Form status text */
+.section form p {
+  color: #263C30;
 }

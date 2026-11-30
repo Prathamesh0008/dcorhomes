@@ -46,6 +46,7 @@ async function createCustomerAuth(origin: string) {
       // Keep the library's additional source ceiling above those limits.
       customRules: { '/sign-in/username': { window: 900, max: 60 } } },
     advanced: {
+      database: { joins: true },
       useSecureCookies: process.env.NODE_ENV === 'production',
       ipAddress: { ipAddressHeaders: process.env.TRUST_PROXY === 'true' ? ['x-forwarded-for'] : [] },
     },
@@ -69,11 +70,12 @@ export async function validatedCustomerSession(requestHeaders: Headers, allowPas
   if (!customerAuthReady()) throw Error('Member authentication is awaiting configuration.');
   const result = await (await customerAuth()).api.getSession({ headers: requestHeaders });
   if (!result || !ObjectId.isValid(result.user.id)) return null;
-  const current = await (await mongoDatabase()).collection('users').findOne({ _id: new ObjectId(result.user.id) });
-  if (!activeSession(current, result.session.sessionVersion) || current!.role !== 'admin') return null;
-  if (current!.mustChangePassword && !allowPasswordChange) return null;
-  return { ...result, user: { ...result.user, name: String(current!.name),
-    userId: String(current!.userId), email: String(current!.email || ''),
-    role: current!.role === 'admin' ? 'admin' as const : 'user' as const,
-    mustChangePassword: Boolean(current!.mustChangePassword), sessionVersion: Number(current!.sessionVersion) } };
+  // Cookie caching is disabled. The adapter reads the current account with
+  // the signed session, including status and version, on every authorized request.
+  const current = result.user;
+  if (!activeSession(current, result.session.sessionVersion) || current.role !== 'admin') return null;
+  if (current.mustChangePassword && !allowPasswordChange) return null;
+  return { ...result, user: { ...current, name: String(current.name),
+    userId: String(current.displayUsername), email: String(current.email || ''), role: 'admin' as const,
+    mustChangePassword: Boolean(current.mustChangePassword), sessionVersion: Number(current.sessionVersion) } };
 }

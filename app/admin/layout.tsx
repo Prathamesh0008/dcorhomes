@@ -1,16 +1,16 @@
-"use client";
+import type { ReactNode } from "react";
+import AdminHeader from "@/components/admin/AdminHeader";
+import AdminPageRestore from "@/components/admin/AdminPageRestore";
+import { accountAuthState } from "@/lib/server/account-session";
 
-import { useEffect, type ReactNode } from "react";
+export default async function AdminLayout({ children }: { children: ReactNode }) {
+  const state = await accountAuthState(true);
 
-export default function AdminLayout({ children }: { children: ReactNode }) {
-  useEffect(() => {
-    function revalidateRestoredPage(event: PageTransitionEvent) {
-      if (event.persisted) window.location.reload();
-    }
-
-    window.addEventListener("pageshow", revalidateRestoredPage);
-    return () => window.removeEventListener("pageshow", revalidateRestoredPage);
-  }, []);
-
-  return children;
+  return (
+    <div className="flex min-h-screen w-full flex-col">
+      <AdminPageRestore />
+      <AdminHeader signedIn={state.status === "authenticated"} />
+      <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+    </div>
+  );
 }

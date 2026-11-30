@@ -22,6 +22,7 @@ export async function memberIndexes() {
     const db = await mongoDatabase();
     await db.collection('users').createIndex({ normalizedUserId: 1 }, { unique: true, partialFilterExpression: { normalizedUserId: { $type: 'string' } } });
     await db.collection('users').createIndex({ email: 1 }, { unique: true, partialFilterExpression: { email: { $type: 'string' } } });
+    await db.collection('users').createIndex({ role: 1, createdAt: -1 });
     await db.collection('accounts').createIndex({ userId: 1, providerId: 1 }, { unique: true });
     await db.collection('sessions').createIndex({ token: 1 }, { unique: true });
     await db.collection('sessions').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
