@@ -2,7 +2,7 @@
 import { useState, type FormEvent } from 'react';
 import { buttonClass, Field, PasswordField, Feedback } from './FormControls';
 type Mode = 'login' | 'signup' | 'forgot-password' | 'reset-password';
-export default function AuthForm({ mode }: { mode: Mode }) {
+export default function AuthForm({ mode, returnTo }: { mode: Mode; returnTo?: 'studio' | 'designs' }) {
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (busy) return;
@@ -11,7 +11,7 @@ export default function AuthForm({ mode }: { mode: Mode }) {
       const response = await fetch('/api/auth/sign-in/username', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: String(values.get('userId') || '').trim(), password: values.get('password') }) });
       const result = await response.json();
       if (!response.ok) throw Error(result.message || result.error || 'Unable to sign in. Check your User ID and password.');
-      window.location.assign('/admin');
+      window.location.assign(returnTo ? '/admin/login?returnTo=' + returnTo : '/admin');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to sign in. Please try again.'); }
     finally { setBusy(false); }
   }

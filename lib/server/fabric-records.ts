@@ -40,13 +40,15 @@ export function validateFabricStructure(input:unknown, allowDraftImages = false)
  validate(cleaned,schema.items as Rule,'fabric',allowDraftImages);
  return cleaned as FabricRecord;
 }
-export async function validateFabricRecord(input:unknown, { allowDraftImages = false } = {}): Promise<FabricRecord> {
+export async function validateFabricRecord(input:unknown, { allowDraftImages = false, knownCategories = catalogueCategories }: {
+  allowDraftImages?: boolean; knownCategories?: readonly FabricCategory[];
+} = {}): Promise<FabricRecord> {
  const f=validateFabricStructure(input, allowDraftImages);
  if(f.publishedAt&&!Number.isFinite(Date.parse(f.publishedAt)))throw new HttpError(400,'Use a valid ISO publication date.');
  if(f.technicalSheet){const root=path.resolve('public/documents')+path.sep,target=path.resolve('public','.'+f.technicalSheet);if(!target.startsWith(root)||!existsSync(target))throw new HttpError(400,'Technical sheet must be an existing authorized PDF in public/documents.');}
  if(f.slug!==f.id)throw new HttpError(400,'Use the stable fabric ID as the slug.');
  if(f.source==='supplier'&&!f.categoryId)throw new HttpError(400,'Choose a material category; use unclassified if not confirmed.');
- if(f.categoryId&&!(await categories()).some(c=>c.id===f.categoryId))throw new HttpError(400,'Create the category first.');
+ if(f.categoryId&&!knownCategories.some(c=>c.id===f.categoryId))throw new HttpError(400,'Choose an existing Category ID.');
  if(new Set(f.colors.map(c=>c.variantSku).filter(Boolean)).size!==f.colors.filter(c=>c.variantSku).length)throw new HttpError(400,'Variant SKUs must be unique within a fabric.');
  if(new Set(f.colors.map(c=>c.id)).size!==f.colors.length||new Set(f.colors.map(c=>c.colorCode)).size!==f.colors.length)throw new HttpError(400,'Variant IDs and shade codes must be unique within a fabric.');
  if(f.source==='supplier'&&(!f.sku||f.colors.some(c=>!c.variantSku)))throw new HttpError(400,'Supplier fabric and every shade need actual SKUs.');

@@ -92,7 +92,8 @@ export async function stageFabricImage(request: NextRequest, name: string, uploa
       await collection.insertOne({ ...id, ready, bytes: new Binary(bytes), expiresAt: new Date(Date.now() + 86_400_000) });
     } catch (error) {
       if ((error as { code?: number }).code !== 11000) throw error;
-      const retry = { _id: name, uploader, contentType, size, expiresAt: pending.expiresAt };
+      const retry = { _id: name, uploader, contentType, size,
+        $or: [{ expiresAt: pending.expiresAt }, { expiresAt: { $exists: false }, fabricId, ready: true }] };
       const previous = await collection.findOne(retry);
       if (!previous || !bytes.equals(previous.bytes.value().subarray(0, bytes.length))) throw new HttpError(409, 'This image upload has already started. Replace the image and try again.');
       if (previous.fabricId !== fabricId) {
@@ -102,7 +103,9 @@ export async function stageFabricImage(request: NextRequest, name: string, uploa
     }
     return;
   }
-  const first = await collection.findOne(pending);
+  const first = await collection.findOne({ ...id, $or: [
+    { expiresAt: pending.expiresAt }, { expiresAt: { $exists: false }, ready: true },
+  ] });
   if (!first) throw new HttpError(409, 'Restart the incomplete image upload.');
   if (first.ready) {
     if (bytes.equals(first.bytes.value().subarray(fabricImageChunkSize))) return;
@@ -129,6 +132,15 @@ export async function reconcileFabricImages(fabricId: string, paths: string[], u
     if (matchedCount !== names.length) throw new HttpError(400, 'One or more draft images are missing. Replace them and save again.');
   }
   await collection.deleteMany({ fabricId, _id: { $nin: names }, expiresAt: { $exists: false } }, { session });
+}
+
+export async function attachableFabricImages(names: string[], uploader: string) {
+  if (!names.length) return new Map<string, string>();
+  const rows = await (await images()).find({
+    _id: { $in: names }, ready: true,
+    $or: [{ expiresAt: { $exists: false } }, { uploader, expiresAt: { $gt: new Date() } }],
+  }).project<{ _id: string; fabricId: string }>({ _id: 1, fabricId: 1 }).toArray();
+  return new Map(rows.map(row => [row._id, row.fabricId]));
 }
 
 export async function savedFabricImage(name: string) {

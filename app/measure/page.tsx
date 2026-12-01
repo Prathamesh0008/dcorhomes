@@ -176,6 +176,9 @@ export default function MeasurePage() {
             Request a final consultation{" "}
             <ArrowUpRight className="transition-transform duration-250 ease-[ease] group-hover/measure1:[transform:translate(3px,-3px)]" size={18}/>
           </Link>
+          {estimate && <Link href={'/studio?' + new URLSearchParams({ trackWidth: width, curtainDrop: height, measurementUnit: unit })} className="mt-3 inline-flex min-h-11 items-center gap-2 text-[13px] underline">
+            Use these measurements in Studio <ArrowUpRight size={14}/>
+          </Link>}
         </div>
       </Container>
       <Container className="flex items-center justify-center pt-[35px] pb-[85px] text-[#79857a] text-[13px] font-[750] tracking-[1.3px] px-0 gap-[15px] border-t border-solid border-t-[#e2e2d9] max-[681px]:pt-0 max-[681px]:pb-[70px] max-[681px]:flex-wrap max-[681px]:text-center max-[681px]:gap-[13px]">

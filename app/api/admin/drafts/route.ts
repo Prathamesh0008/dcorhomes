@@ -5,8 +5,11 @@ import { requireMemberAdmin, memberJson } from '@/lib/server/members';
 import { draftCollection, draftKind, draftList, draftRecord, validateDraft } from '@/lib/server/admin-drafts';
 import { allFabricRecords } from '@/lib/server/fabric-records';
 import { failure, HttpError, privateHeaders } from '@/lib/server/http';
-import { exportFabricImagePaths, fabricImagePaths } from '@/lib/fabric-images';
+import { exportFabricImagePaths } from '@/lib/fabric-images';
 import { reconcileFabricImages, withFabricImageTransaction } from '@/lib/server/fabric-draft-images';
+import { writeFabricDrafts } from '@/lib/server/fabric-draft-write';
+import { importEntries, saveFabricImport } from '@/lib/server/fabric-import';
+import type { FabricRecord } from '@/lib/curtains/catalogue';
 import type { ClientSession } from 'mongodb';
 export const runtime = 'nodejs';
 
@@ -34,22 +37,31 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const actor = await requireMemberAdmin(), input = await memberJson(request, 64000);
-    const data = await validateDraft(input), collection = await draftCollection();
+    if (input.kind === 'fabric' && input.fabricImport && typeof input.fabricImport === 'object') {
+      const entry = input.fabricImport as Record<string, unknown>;
+      const [result] = await saveFabricImport(importEntries([{ row: entry.row, token: entry.token, payload: input.payload, revision: input.revision }]), actor.id, entry.update === true);
+      if (result.status === 'failed' || result.status === 'skipped') throw new HttpError(409, result.message);
+      return NextResponse.json({ success: true, result }, { headers: privateHeaders });
+    }
+    const data = await validateDraft(input);
     if (!Number.isInteger(input.revision) || Number(input.revision) < 0) throw new HttpError(400, 'Reload this draft before saving.');
+    if (data.kind === 'fabric') {
+      await withFabricImageTransaction(session => writeFabricDrafts([{ payload: data.payload as FabricRecord, revision: Number(input.revision) }], actor.id, session));
+      return NextResponse.json({ success: true }, { headers: privateHeaders });
+    }
+    const collection = await draftCollection();
     const key = `${data.kind}:${data.id}`;
     const fields = { ...data, updatedAt: new Date(), updatedBy: actor.id, revision: Number(input.revision) + 1 };
-    async function writeDraft(session?: ClientSession) {
+    async function writeDraft() {
       if (input.revision === 0) {
-        try { await collection.insertOne({ _id: key, ...fields }, { session }); }
+        try { await collection.insertOne({ _id: key, ...fields }); }
         catch (error) { if ((error as { code?: number }).code === 11000) throw new HttpError(409, 'This draft has changed. Reload before saving.'); throw error; }
       } else {
-        const result = await collection.updateOne({ _id: key, revision: Number(input.revision) }, { $set: fields }, { session });
+        const result = await collection.updateOne({ _id: key, revision: Number(input.revision) }, { $set: fields });
         if (!result.matchedCount) throw new HttpError(409, 'This draft has changed. Reload before saving.');
       }
-      if (data.kind === 'fabric' && session) await reconcileFabricImages(data.id, fabricImagePaths(data.payload), actor.id, session);
     }
-    if (data.kind === 'fabric') await withFabricImageTransaction(writeDraft);
-    else await writeDraft();
+    await writeDraft();
     return NextResponse.json({ success: true }, { headers: privateHeaders });
   } catch (error) { return failure(error); }
 }

@@ -38,6 +38,14 @@ export type FabricMaterial = {
   surface?:'woven'|'patterned'|'velvet'|'silk';
 };
 export type LayerSelection = {enabled:boolean;materialId:string|null;fabricId:string|null;variantId?:string|null;previewColorId?:string};
+export type CurtainMeasurements = { width: number; drop: number; unit: 'cm' | 'in' };
+export type CurtainInstallation = {
+  heading: string;
+  sheerHeading: string;
+  panels: 'Single' | 'Pair';
+  curtainLength: string;
+  fullness: string;
+};
 export type VisualizerConfiguration = {
   version:1; assetVersion:string; rendererVersion?:string; sceneId:string;
   main:LayerSelection; sheer:LayerSelection;
@@ -45,6 +53,8 @@ export type VisualizerConfiguration = {
   sheerOptOut?:true;
   photoCustomized?:true;
   inspiration?:{style:string;pattern:string;room:string};
+  installation?: CurtainInstallation;
+  measurements?: CurtainMeasurements;
 };
 
 // Capabilities are deliberately conservative: filenames alone cannot approve a room.

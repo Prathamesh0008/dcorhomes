@@ -2,20 +2,15 @@
 
 import { useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
 import { Download, ImagePlus, UploadCloud } from 'lucide-react';
-import { draftImageName, draftImagePath, fabricImageLimit, fabricImageTypes } from '@/lib/fabric-images';
+import { draftImageName } from '@/lib/fabric-images';
+import { fabricPreviewImage } from '@/lib/fabric-import';
+import { selectFabricImage, type SelectedFabricImage } from '@/lib/fabric-image-upload';
 
-type FileType = keyof typeof fabricImageTypes;
-export type SelectedFabricImage = { path: string; file: File; contentType: FileType; preview: string };
+export type { SelectedFabricImage } from '@/lib/fabric-image-upload';
 export type ShadeUse = { value: string; label: string; path: unknown };
 const accept = '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp';
 const button = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[#DFE4DA] bg-white px-3 text-xs font-medium hover:bg-[#F5F6F2] disabled:opacity-50';
 
-function fileType(file: File): FileType | undefined {
-  if (Object.hasOwn(fabricImageTypes, file.type)) return file.type as FileType;
-  if (file.type && file.type !== 'application/octet-stream') return;
-  const extension = file.name.split('.').pop()?.toLowerCase();
-  return (Object.keys(fabricImageTypes) as FileType[]).find(type => fabricImageTypes[type] === extension || (type === 'image/jpeg' && extension === 'jpeg'));
-}
 
 export default function FabricImages({ paths, selected, shades, disabled, onSelect, onRemove, onCover, onShade, children }: {
   paths: string[];
@@ -36,10 +31,8 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
     if (disabled) return;
     const accepted: SelectedFabricImage[] = [], errors: string[] = [];
     for (const file of files) {
-      const contentType = fileType(file);
-      if (!contentType) errors.push(`${file.name}: choose JPG, PNG or WEBP.`);
-      else if (!file.size || file.size > fabricImageLimit) errors.push(`${file.name}: choose an image up to 5 MB.`);
-      else accepted.push({ path: draftImagePath(`draft-${crypto.randomUUID()}.${fabricImageTypes[contentType]}`), file, contentType, preview: URL.createObjectURL(file) });
+      try { accepted.push(selectFabricImage(file)); }
+      catch (error) { errors.push(error instanceof Error ? error.message : 'Unable to read the image.'); }
     }
     setError(errors.join(' '));
     if (accepted.length) onSelect(accepted, index);
@@ -78,7 +71,7 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
         <ul className="mt-4 grid list-none gap-3 p-0 sm:grid-cols-2 2xl:grid-cols-3">
           {paths.map((path, index) => {
             const upload = selected[path], stored = draftImageName(path);
-            const src = upload?.preview ?? path;
+            const src = upload?.preview ?? fabricPreviewImage(path);
             const name = upload?.file.name ?? (stored ? `Uploaded image ${index + 1}` : path.split('/').pop() || `Image ${index + 1}`);
             const uses = shades.filter(shade => shade.path === path).map(shade => shade.label);
             return (

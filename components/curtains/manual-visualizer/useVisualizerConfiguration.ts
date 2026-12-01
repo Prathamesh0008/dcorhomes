@@ -4,21 +4,33 @@ import { useSearchParams } from 'next/navigation';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { localDesigns } from '@/lib/local-designs';
 import { readManual } from '@/lib/curtains/manual-config';
-import { defaultDesign, fromManual, validateDesign, type LayerSelection, type VisualizerDesign } from '@/lib/manual-visualizer/model';
+import { curtainMeasurements, defaultDesign, fromManual, validateDesign, type LayerSelection, type VisualizerDesign } from '@/lib/manual-visualizer/model';
 import { configurationReducer, restoreStudioVisit, type ConfigurationAction } from '@/lib/manual-visualizer/configuration';
-
-const storageKey='dcorhome-visualizer-v1';
+import { catalogueImage, catalogueRequest, studioConfigurationKey as storageKey, type CatalogueConfiguration } from '@/lib/design-catalogue';
 export function useVisualizerConfiguration(records:FabricRecord[]){
  const params=useSearchParams(),query=params.toString();
  const [design,dispatch]=useReducer((design:VisualizerDesign,action:ConfigurationAction)=>configurationReducer(design,action,records),defaultDesign,design=>structuredClone(design));
  const [initialized,setInitialized]=useState(false),[restoreError,setRestoreError]=useState(''),[originalContact,setOriginalContact]=useState('');
- const [legacy,setLegacy]=useState<{original:string;result?:string;name:string}|null>(null);
+ const [legacy,setLegacy]=useState<{original:string;result?:string;name:string;filename?:string}|null>(null);
  useEffect(()=>{
   const search=new URLSearchParams(query),controller=new AbortController(),urls:string[]=[];
   setInitialized(false);setRestoreError('');setOriginalContact('');setLegacy(null);
   (async()=>{try{
    let restored:unknown;
-   if(search.get('local')){
+   const catalogueId = search.get('catalogue');
+   if(catalogueId){
+    const saved = await catalogueRequest<CatalogueConfiguration>('/' + encodeURIComponent(catalogueId), { signal: controller.signal });
+    restored = saved.design;
+    if (!restored) {
+     const response = await fetch(catalogueImage(catalogueId), { signal: controller.signal, cache: 'no-store' });
+     if (!response.ok) throw Error('Unable to reopen the saved room preview.');
+     const blob = await response.blob();
+     if (controller.signal.aborted) return;
+     const original = URL.createObjectURL(blob);
+     urls.push(original);
+     setLegacy({ original, name: saved.selection?.roomType || 'catalogue', filename: 'dcorhome-catalogue-design.jpg' });
+    }
+   }else if(search.get('local')){
     const saved=(await localDesigns()).find(item=>item.id===search.get('local'));
     if(!saved)throw Error('This saved design is no longer on this device.');
     if(saved.visualizer)restored=saved.visualizer;
@@ -38,10 +50,15 @@ export function useVisualizerConfiguration(records:FabricRecord[]){
    }else{
     // Disabled browser storage must not prevent an otherwise working studio.
     let saved:string|null=null;try{saved=localStorage.getItem(storageKey);}catch{}
-    if(saved)restored=restoreStudioVisit(validateDesign(JSON.parse(saved),records));
+    if(saved){
+     const previous=validateDesign(JSON.parse(saved),records);
+     restored=search.has('resumeCatalogue')?previous:restoreStudioVisit(previous);
+    }
    }
    if(!controller.signal.aborted){
     const design=restored?validateDesign(restored,records):structuredClone(defaultDesign);
+    const measurements=curtainMeasurements({ width:Number(search.get('trackWidth')), drop:Number(search.get('curtainDrop')), unit:search.get('measurementUnit') });
+    if(measurements)design.measurements=measurements;
     if(!design.sheer.enabled)design.sheerOptOut=true;
     dispatch({type:'restore',design});
    }
@@ -49,7 +66,7 @@ export function useVisualizerConfiguration(records:FabricRecord[]){
   finally{if(!controller.signal.aborted)setInitialized(true);}})();
   return()=>{controller.abort();urls.forEach(url=>URL.revokeObjectURL(url));};
  },[query,records]);
- useEffect(()=>{if(!initialized||restoreError)return;try{localStorage.setItem(storageKey,JSON.stringify(validateDesign(design,records)));}catch{}},[design,initialized,restoreError,records]);
+ useEffect(()=>{if(!initialized||restoreError||new URLSearchParams(query).has('catalogue'))return;try{localStorage.setItem(storageKey,JSON.stringify(validateDesign(design,records)));}catch{}},[design,initialized,restoreError,records,query]);
  function change(action:ConfigurationAction){setRestoreError('');setOriginalContact('');dispatch(action);}
  return {design,initialized,restoreError,originalContact,legacy,
   selectRoom:(id:string)=>change({type:'scene',id}),

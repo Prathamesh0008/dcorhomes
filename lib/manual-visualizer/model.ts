@@ -3,7 +3,7 @@ import type { ManualConfig } from '@/lib/curtains/manual-config';
 import { assetVersion, rendererVersion, demoColors, materials, scenes, studioPhotoScenes, type Material } from './manifest';
 import { visualizerFabric } from './library';
 import { recommendedSheerColors } from './sheer-shades';
-import type { LayerSelection, VisualizerConfiguration } from './types';
+import type { CurtainInstallation, CurtainMeasurements, LayerSelection, VisualizerConfiguration } from './types';
 export type { LayerSelection } from './types';
 export type VisualizerDesign = VisualizerConfiguration;
 export const defaultDesign:VisualizerDesign={version:1,assetVersion,rendererVersion,sceneId:studioPhotoScenes[0].id,main:{enabled:true,materialId:null,fabricId:null,variantId:null},sheer:{enabled:true,materialId:'library-sheer-plain-voile',fabricId:'library-sheer-plain-voile',variantId:'champagne'},sheerColorMode:'auto'};
@@ -59,6 +59,21 @@ export function matchSheerToMain(design:VisualizerDesign,records:FabricRecord[])
  const [shade]=recommendedSheerColors(materialShades(material,fabric),shadeName);
  return shade?{...design,sheer:{...sheer,variantId:shade.id}}:design;
 }
+export function curtainMeasurements(value: unknown): CurtainMeasurements | undefined {
+ if (!value || typeof value !== 'object') return;
+ const { width, drop, unit } = value as CurtainMeasurements;
+ if ((unit === 'cm' || unit === 'in') && [width, drop].every(size => Number.isFinite(size) && size > 0 && size <= 100000)) {
+  return { width, drop, unit };
+ }
+}
+function curtainInstallation(value: unknown): CurtainInstallation | undefined {
+ if (!value || typeof value !== 'object') return;
+ const { heading, sheerHeading, panels, curtainLength, fullness } = value as CurtainInstallation;
+ if ((panels === 'Single' || panels === 'Pair') &&
+  [heading, sheerHeading, curtainLength, fullness].every(text => typeof text === 'string' && text.length <= 100)) {
+  return { heading, sheerHeading, panels, curtainLength, fullness };
+ }
+}
 export function validateDesign(input:unknown,records:FabricRecord[]):VisualizerDesign{
  if(!input||typeof input!=='object')throw Error('Invalid saved design.');
  const raw=input as VisualizerDesign;
@@ -84,12 +99,14 @@ export function validateDesign(input:unknown,records:FabricRecord[]):VisualizerD
  let inspiration:VisualizerDesign['inspiration'];if(raw.inspiration){const value=raw.inspiration;if(typeof value!=='object'||[value.style,value.pattern,value.room].some(text=>typeof text!=='string'||text.length>100))throw Error('Invalid design inspiration.');inspiration={style:value.style,pattern:value.pattern,room:value.room};}
  const sheerColorMode=raw.sheerColorMode;
  const sheer=clean('sheer');
- return {version:1,assetVersion,rendererVersion,sceneId:raw.sceneId,main:clean('main'),sheer,...(sheerColorMode==='auto'||sheerColorMode==='manual'?{sheerColorMode}:{}),...(!sheer.enabled&&raw.sheerOptOut===true?{sheerOptOut:true}:{}),...(raw.photoCustomized===true?{photoCustomized:true}:{}),...(inspiration?{inspiration}:{})};
+ const installation=curtainInstallation(raw.installation),measurements=curtainMeasurements(raw.measurements);
+ return {version:1,assetVersion,rendererVersion,sceneId:raw.sceneId,main:clean('main'),sheer,...(sheerColorMode==='auto'||sheerColorMode==='manual'?{sheerColorMode}:{}),...(!sheer.enabled&&raw.sheerOptOut===true?{sheerOptOut:true}:{}),...(raw.photoCustomized===true?{photoCustomized:true}:{}),...(inspiration?{inspiration}:{}),...(installation?{installation}:{}),...(measurements?{measurements}:{})};
 }
 export function fromManual(config:ManualConfig,records:FabricRecord[],inspiration?:VisualizerDesign['inspiration']):VisualizerDesign{
  const design=structuredClone(defaultDesign);
  delete design.sheerColorMode;
  design.photoCustomized=true;
+ design.installation=curtainInstallation(config);
  for(const key of ['main','sheer'] as const){const id=key==='main'?config.mainFabric:config.sheerFabric,variantId=key==='main'?config.mainColor:config.sheerColor,enabled=key==='main'?config.mainEnabled:config.sheerEnabled,material=materials.find(m=>m.layer===key&&m.fabricId===id&&availableMaterial(m,records));if(!material&&enabled)throw Error('Your selected '+key+' fabric needs compatible room-preview assets. Your original fabric is retained in the enquiry. Choose a supported material to start a new sample study.');if(material)design[key]={enabled,materialId:material.id,fabricId:id,variantId};else design[key].enabled=false;}
  if(inspiration)design.inspiration=inspiration;
  return design;
