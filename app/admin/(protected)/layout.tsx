@@ -44,7 +44,10 @@ export default async function Layout({
     >
 
       <div
-        className="flex min-h-dvh w-full min-w-0 flex-col bg-[#F5F6F2] text-[#20372E] lg:flex-row lg:items-start"
+        className="mx-auto flex min-h-dvh w-full min-w-0 max-w-[1440px] flex-col bg-[#F5F6F2] text-[#20372E]
+          lg:flex-row lg:items-start
+          xl:my-4 xl:min-h-[calc(100dvh-2rem)] xl:w-[calc(100%-2rem)] xl:rounded-xl xl:border xl:border-[#DFE4DA] xl:shadow-sm
+          xl:[&>#admin-sidebar]:top-[calc(1rem+1px)] xl:[&>#admin-sidebar]:h-[calc(100dvh-2rem-2px)] xl:[&>#admin-sidebar]:rounded-l-xl"
         style={{ fontFamily: "'Manrope', sans-serif" }}
       >
 
@@ -55,7 +58,7 @@ export default async function Layout({
         <div className="min-w-0 flex-1">
 
           {/* Desktop Workspace Header */}
-          <header className="hidden min-h-16 items-center justify-between border-b border-[#DFE4DA] bg-white px-6 lg:flex">
+          <header className="hidden min-h-16 items-center justify-between border-b border-[#DFE4DA] bg-white px-6 lg:flex xl:rounded-tr-xl">
 
             <div>
               <p className="m-0 text-sm font-semibold text-[#20372E]">

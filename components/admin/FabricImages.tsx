@@ -12,7 +12,7 @@ const accept = '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp';
 const button = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[#DFE4DA] bg-white px-3 text-xs font-medium hover:bg-[#F5F6F2] disabled:opacity-50';
 
 
-export default function FabricImages({ paths, selected, shades, disabled, onSelect, onRemove, onCover, onShade, children }: {
+export default function FabricImages({ paths, selected, shades, disabled, onSelect, onRemove, onCover, onShade, children, subject = 'Fabric' }: {
   paths: string[];
   selected: Record<string, SelectedFabricImage>;
   shades: ShadeUse[];
@@ -20,8 +20,9 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
   onSelect: (files: SelectedFabricImage[], replaceIndex?: number) => void;
   onRemove: (index: number) => void;
   onCover: (index: number) => void;
-  onShade: (value: string, path: string) => void;
-  children: ReactNode;
+  onShade?: (value: string, path: string) => void;
+  children?: ReactNode;
+  subject?: 'Fabric' | 'Curtain';
 }) {
   const picker = useRef<HTMLInputElement>(null), replacement = useRef<HTMLInputElement>(null);
   const replaceIndex = useRef<number>(undefined);
@@ -51,10 +52,10 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
   }
 
   return (
-    <section aria-label="Fabric Images" className="rounded-xl border border-[#DFE4DA] bg-white p-5">
-      <h3 className="mb-3 text-sm font-medium">Fabric Images</h3>
-      <input ref={picker} type="file" hidden accept={accept} multiple disabled={disabled} aria-label="Select fabric images" onChange={change} />
-      <input ref={replacement} type="file" hidden accept={accept} disabled={disabled} aria-label="Replace fabric image" onChange={event => change(event, replaceIndex.current)} />
+    <section aria-label={subject + ' Images'} className="rounded-xl border border-[#DFE4DA] bg-white p-5">
+      <h3 className="mb-3 text-sm font-medium">{subject} Images</h3>
+      <input ref={picker} type="file" hidden accept={accept} multiple disabled={disabled} aria-label={'Select ' + subject.toLowerCase() + ' images'} onChange={change} />
+      <input ref={replacement} type="file" hidden accept={accept} disabled={disabled} aria-label={'Replace ' + subject.toLowerCase() + ' image'} onChange={event => change(event, replaceIndex.current)} />
       <div
         onDragOver={event => { event.preventDefault(); if (!disabled) setDragging(true); }}
         onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }}
@@ -62,7 +63,7 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
         className={`flex min-w-0 flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center ${dragging ? 'border-[#20372E] bg-[#E8F0E3]' : 'border-[#CBD6C9] bg-[#F5F6F2]'}`}
       >
         <UploadCloud size={26} aria-hidden="true" />
-        <p className="m-0 text-sm font-medium">Drag and drop fabric images</p>
+        <p className="m-0 text-sm font-medium">Drag and drop {subject.toLowerCase()} images</p>
         <p className="m-0 text-xs text-[#52665A]">JPG, PNG or WEBP. Up to 5 MB per image.</p>
         <button type="button" disabled={disabled} onClick={() => picker.current?.click()} className="mt-1 inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#20372E] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"><ImagePlus size={16} aria-hidden="true" />Select images</button>
       </div>
@@ -88,7 +89,7 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
                     <button type="button" disabled={disabled} className={button} onClick={() => onRemove(index)}>Remove</button>
                     {stored && !upload && <a className={button} href={src + '?download=1'} download={stored}><Download size={14} aria-hidden="true" />Download</a>}
                   </div>
-                  {shades.length > 0 && <label className="block text-xs">Use for a shade<select value="" disabled={disabled} onChange={event => onShade(event.target.value, path)} className="mt-1 min-h-11 w-full rounded-lg border border-[#DFE4DA] bg-white px-2 text-xs">
+                  {shades.length > 0 && onShade && <label className="block text-xs">Use for a shade<select value="" disabled={disabled} onChange={event => onShade(event.target.value, path)} className="mt-1 min-h-11 w-full rounded-lg border border-[#DFE4DA] bg-white px-2 text-xs">
                     <option value="">Choose swatch or texture</option>
                     {shades.map(shade => <option key={shade.value} value={shade.value}>{shade.label}</option>)}
                   </select></label>}
@@ -99,10 +100,10 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
           })}
         </ul>
       )}
-      <details className="mt-4 text-xs">
+      {children && <details className="mt-4 text-xs">
         <summary className="cursor-pointer font-medium">Catalogue image paths</summary>
         <div className="mt-3">{children}</div>
-      </details>
+      </details>}
     </section>
   );
 }

@@ -2,6 +2,7 @@ export const fabricImageLimit = 5 * 1024 * 1024;
 export const fabricImageChunkSize = 3 * 1024 * 1024;
 export const fabricImageTypes = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
 const imageFolder = '/api/admin/fabric-images/';
+const publicImageFolder = '/api/fabrics/images/';
 const uploadName = /^draft-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(jpg|png|webp)$/;
 
 export function draftImageName(path: string | undefined) {
@@ -12,6 +13,18 @@ export function draftImageName(path: string | undefined) {
 
 export function draftImagePath(name: string) {
   return imageFolder + name;
+}
+
+export function publicFabricImagePath(name: string) {
+  return publicImageFolder + name;
+}
+
+export function isPublicFabricImage(path: string | undefined) {
+  return !!path?.startsWith(publicImageFolder) && uploadName.test(path.slice(publicImageFolder.length));
+}
+
+export function publicFabricImageName(path: string) {
+  return isPublicFabricImage(path) ? path.slice(publicImageFolder.length) : undefined;
 }
 
 export const shadeImageFields = ['swatchImage', 'mainImage', 'textureImage', 'drapedImage', 'digitalPreviewImage', 'digitalSwatchImage'] as const;

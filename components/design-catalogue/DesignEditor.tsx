@@ -5,14 +5,16 @@ import Link from 'next/link';
 import { Plus, X } from 'lucide-react';
 import {
   catalogueChanged, catalogueDescriptionLimit, catalogueMutation, catalogueNameLimit,
-  CatalogueRequestError, studioConfigurationKey, type CatalogueDesign,
+  CatalogueRequestError, notifyCurtainCatalogueChanged, studioConfigurationKey, type CatalogueDesign,
 } from '@/lib/design-catalogue';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { localDesigns, type LocalDesign } from '@/lib/local-designs';
 import { scenes } from '@/lib/manual-visualizer/manifest';
 import { validateDesign, type VisualizerDesign } from '@/lib/manual-visualizer/model';
-import { renderCapability } from '@/lib/manual-visualizer/types';
-import { control, dialogClass, primary, secondary, useCatalogueDialog } from './controls';
+import { previewData } from '@/lib/design-preview';
+import { publishedFabricIds } from '@/lib/manual-visualizer/published-material';
+import { loadStudioRecords } from '@/lib/manual-visualizer/studio-records-client';
+import { CurtainDisplayId, control, dialogClass, primary, secondary, useCatalogueDialog } from './controls';
 
 export type DraftSource = {
   list: () => Promise<{ id: string; name: string }[]>;
@@ -30,33 +32,6 @@ type Source =
 
 function roomName(design: unknown) {
   return scenes.find(scene => scene.id === (design as VisualizerDesign | null)?.sceneId)?.name || 'Curtain design';
-}
-
-async function previewData(design: VisualizerDesign | undefined, records: FabricRecord[], original?: Blob) {
-  const scene = scenes.find(item => item.id === design?.sceneId);
-  const capability = renderCapability(scene);
-  let canvas: HTMLCanvasElement;
-  if (design && capability.download) {
-    const { composeDesign } = await import('@/lib/manual-visualizer/renderer');
-    canvas = await composeDesign(design, records, 1800);
-  } else {
-    const src = original ? URL.createObjectURL(original) : scene?.base;
-    if (!src) throw Error('This saved design has no room preview.');
-    try {
-      const image = new Image();
-      image.src = src;
-      await image.decode();
-      const scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
-      canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-      canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-    } finally {
-      if (original) URL.revokeObjectURL(src);
-    }
-  }
-  try { return canvas.toDataURL('image/jpeg', 0.92).split(',')[1]; }
-  finally { canvas.width = 0; }
 }
 
 export default function DesignEditor({ options, records, drafts, close, onSaved, returnTo = 'designs' }: {
@@ -132,14 +107,17 @@ export default function DesignEditor({ options, records, drafts, close, onSaved,
         const source = sources.find(choice => choice.key === sourceKey);
         if (!source) throw Error('Choose a design to add.');
         const raw = source.kind === 'current' ? source.design : source.kind === 'draft' ? await drafts!.read(source.id) : source.local.visualizer;
-        const design = raw ? validateDesign(raw, records) : undefined;
+        const needed = publishedFabricIds(raw).filter(id => !records.some(fabric => fabric.id === id && 'studioPreviews' in fabric));
+        const available = needed.length ? await loadStudioRecords(records, needed) : records;
+        const design = raw ? validateDesign(raw, available) : undefined;
         const local = source.kind === 'device' ? source.local : undefined;
-        const image = await previewData(design, records, local?.result || local?.original);
+        const image = await previewData(design, available, local?.result || local?.original);
         result = await catalogueMutation('POST', { ...text, image, sourceCreated: local?.created, ...(design ? { design } : { selection: local?.selection }) });
       }
       const message = action === 'edit' ? 'Design updated.' : action === 'duplicate' ? 'Design duplicated.' :
         result.existing ? 'This design is already in your catalogue.' : 'Design saved to your catalogue.';
       window.dispatchEvent(new CustomEvent(catalogueChanged, { detail: result.item }));
+      notifyCurtainCatalogueChanged();
       onSaved(result.item, message);
     } catch (error) {
       setSignedOut(error instanceof CatalogueRequestError && error.status === 401);
@@ -175,6 +153,7 @@ export default function DesignEditor({ options, records, drafts, close, onSaved,
         </>}
         {(action || sourceKey) && <>
           <label className="block text-sm">Design name<input className={control} required minLength={2} maxLength={catalogueNameLimit} value={name} onChange={event => setName(event.target.value)}/></label>
+          {action === 'edit' && <CurtainDisplayId value={item?.displayId}/>}
           <label className="block text-sm">Description <span className="text-[#738377]">(optional)</span><textarea rows={4} className={control} maxLength={catalogueDescriptionLimit} value={description} onChange={event => setDescription(event.target.value)}/></label>
         </>}
         {error && <p role="alert" className="text-sm text-red-800">{error} {signedOut && <Link href={'/admin/login?returnTo=' + returnTo} className="underline">Sign in</Link>}</p>}

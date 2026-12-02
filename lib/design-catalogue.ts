@@ -5,6 +5,12 @@ export const catalogueNameLimit = 100;
 export const catalogueDescriptionLimit = 420;
 export const studioConfigurationKey = 'dcorhome-visualizer-v1';
 export const catalogueChanged = 'dcorhome-catalogue-changed';
+export const curtainCatalogueChanged = 'dcorhome-curtain-catalogue-changed';
+
+export function notifyCurtainCatalogueChanged() {
+  window.dispatchEvent(new Event(curtainCatalogueChanged));
+  try { localStorage.setItem(curtainCatalogueChanged, crypto.randomUUID()); } catch { /* The catalogue refreshes on navigation and focus. */ }
+}
 
 export const legacyDesignFields = {
   fabric: 'Fabric', color: 'Colour', pattern: 'Pattern', roomType: 'Room', style: 'Style',
@@ -26,6 +32,7 @@ export type CatalogueFabric = {
 
 export type CatalogueDesign = {
   id: string;
+  displayId: string;
   name: string;
   description: string;
   createdAt: string;
@@ -35,6 +42,16 @@ export type CatalogueDesign = {
   fabrics: CatalogueFabric[];
   details: { label: string; value: string }[];
 };
+
+export type CurtainCatalogueDesign = Pick<CatalogueDesign, 'id' | 'displayId' | 'name' | 'room' | 'fabrics' | 'details'> & {
+  category: string;
+  image?: string;
+  images?: string[];
+  personal?: boolean;
+  published: boolean;
+};
+
+export type PublishedCurtainSelection = Pick<CurtainCatalogueDesign, 'displayId' | 'name'> & { design: VisualizerDesign };
 
 export type CatalogueConfiguration =
   | { design: VisualizerDesign; selection?: never }
@@ -63,8 +80,15 @@ export function catalogueImage(id: string, thumbnail = false) {
   return '/api/design-catalogue/' + encodeURIComponent(id) + '/image' + (thumbnail ? '?thumbnail=1' : '');
 }
 
+export function curtainCatalogueImage(id: string, thumbnail = false, admin = false, revision?: number) {
+  const encoded = encodeURIComponent(id);
+  const image = admin ? '/api/admin/drafts?kind=design&image=' + encoded + (thumbnail ? '' : '&full=1')
+    : '/api/design-catalogue/published?id=' + encoded + '&image=' + (thumbnail ? 'thumbnail' : 'full');
+  return revision === undefined ? image : image + '&revision=' + revision;
+}
+
 export function matchesDesign(item: CatalogueDesign, query: string) {
-  return [item.name, item.description, item.room, ...item.fabrics.flatMap(fabric => [
+  return [item.name, item.displayId, item.description, item.room, ...item.fabrics.flatMap(fabric => [
     fabric.fabric, fabric.shade, fabric.pattern,
   ])].join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }

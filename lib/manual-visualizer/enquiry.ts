@@ -33,7 +33,7 @@ export function saveEnquiryDesign(input: VisualizerDesign, records: FabricRecord
   localStorage.setItem(prefix + reference, JSON.stringify(design));
   return '/contact?designRef=' + reference;
 }
-export function recoverEnquiryDesign(query: URLSearchParams, records: FabricRecord[]): VisualizerDesign | null {
+export function readEnquiryDesign(query: URLSearchParams): unknown {
   const reference = query.get('designRef'), legacy = query.get('visualizer');
   if (!query.has('designRef') && !query.has('visualizer')) return null;
   if (query.has('designRef') && !reference) throw Error('Invalid design reference.');
@@ -43,5 +43,10 @@ export function recoverEnquiryDesign(query: URLSearchParams, records: FabricReco
     serialized = localStorage.getItem(prefix + reference);
   } else serialized = legacy;
   if (!serialized || serialized.length > 10000) throw Error('Design unavailable in this browser.');
-  return validateDesign(JSON.parse(serialized), records);
+  return JSON.parse(serialized);
+}
+
+export function recoverEnquiryDesign(query: URLSearchParams, records: FabricRecord[]): VisualizerDesign | null {
+  const raw = readEnquiryDesign(query);
+  return raw === null ? null : validateDesign(raw, records);
 }

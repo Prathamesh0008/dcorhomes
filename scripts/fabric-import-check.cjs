@@ -104,14 +104,15 @@ async function launchBrowser() {
     await evaluate(action + '.click()');
   };
   const fill = (selector, value, root = 'document') => evaluate('(() => {' +
-    'const target=(' + root + ').querySelector(' + JSON.stringify(selector) + ');' +
+    'const target=(' + root + ')?.querySelector(' + JSON.stringify(selector) + ');' +
+    'if(!target)throw Error("Missing editor field " + ' + JSON.stringify(selector + ' in ' + root) + ');' +
     'Object.getOwnPropertyDescriptor(Object.getPrototypeOf(target),"value").set.call(target,' + JSON.stringify(value) + ');' +
     'target.dispatchEvent(new Event(target.tagName === "SELECT" ? "change" : "input",{bubbles:true}));})()');
-  const upload = async (selector, file) => {
+  const upload = async (selector, ...files) => {
     const { root } = await call('DOM.getDocument');
     const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector });
     assert.ok(nodeId, selector);
-    await call('DOM.setFileInputFiles', { nodeId, files: [file] });
+    await call('DOM.setFileInputFiles', { nodeId, files });
   };
   const visit = async route => {
     await call('Page.navigate', { url: base + route });
@@ -193,7 +194,240 @@ async function run() {
   await visit('/admin/fabrics');
   await button('Add Fabric');
   await until('document.querySelector("form h2")?.textContent === "Add Fabric"', 'manual fabric form');
-  await button('Import Excel', 'document.querySelector("form")');
+  const field = name => 'Array.from(document.querySelectorAll("form label")).find(label => label.firstChild?.textContent.trim().toLowerCase() === ' + JSON.stringify(name.toLowerCase()) + ')';
+  stage = 'manual fabric creation, generated shade, publishing and refresh';
+  const draftCollection = db.collection('admin_content_drafts');
+  const fabricForm = 'document.querySelector("form")';
+  assert.equal(await evaluate('/Advanced JSON Configuration|Colour shades|Fabric Properties|Custom properties/i.test(document.querySelector("form").innerText)'), false);
+  await button('Save', fabricForm);
+  await until('document.activeElement?.closest("label")?.textContent.includes("Enter a fabric name")', 'required name focus');
+  assert.equal(await evaluate('document.querySelector("dialog[open]")===null'), true);
+  await fill('input', 'Manual Silk Fixture', field('Name'));
+  await fill('input', 'Silk', field('Category'));
+  await fill('textarea', 'Verified textured sample.', field('Description'));
+  await fill('input', 'SILK-401', field('Sku'));
+  await evaluate(`[...(${field('Usage')}).querySelectorAll('label')].find(label=>label.textContent.trim()==='sheer').querySelector('input').click()`);
+  await button('Save', fabricForm);
+  await until('document.querySelector("form").textContent.includes("Upload at least one fabric image")', 'required image message');
+  const fabricImage1 = path.join(output, 'manual-view.png');
+  const fabricImage2 = path.join(output, 'manual-cover.png');
+  await Promise.all([
+    sharp({ create: { width: 111, height: 64, channels: 3, background: '#ad3638' } }).png().toFile(fabricImage1),
+    sharp({ create: { width: 222, height: 64, channels: 3, background: '#365ead' } }).png().toFile(fabricImage2),
+  ]);
+  await upload('input[aria-label="Select fabric images"]', fabricImage1, fabricImage2);
+  await button('Set as cover');
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = (route, options) => {
+      if (route !== '/api/admin/drafts' || options?.method !== 'POST') return original(route, options);
+      window.fetch = original;
+      return Promise.resolve(Response.json({error:'Fixture database save failed.'}, {status:503}));
+    };
+  })()`);
+  await button('Save', fabricForm);
+  await until('document.body.innerText.includes("Fixture database save failed.")', 'fabric failure feedback');
+  assert.equal(await evaluate('document.querySelector("dialog[open]")===null'), true);
+  assert.equal(await draftCollection.countDocuments({ name: 'Manual Silk Fixture' }), 0);
+  const pending = await db.collection('admin_fabric_draft_images').findOne({ expiresAt: { $exists: true } });
+  assert.ok(pending);
+  const publicImage = '/api/fabrics/images/' + pending._id;
+  assert.equal((await api(publicImage, { anonymous: true })).status, 404);
+  const wronglyOwned = { kind: 'fabric', editor: 'basic', id: 'wrong-image-owner', revision: 0,
+    name: 'Wrong image owner', payload: { ...fixture('wrong-image-owner', 'Wrong image owner'),
+      sku: 'WRONG-1', images: ['/api/admin/fabric-images/' + pending._id] } };
+  assert.equal((await api('/api/admin/drafts', { method: 'POST', body: wronglyOwned, anonymous: true })).status, 401);
+  assert.equal((await api('/api/admin/drafts', { method: 'POST', body: wronglyOwned, origin: 'https://example.invalid' })).status, 403);
+  assert.equal((await api('/api/admin/drafts', { method: 'POST', body: wronglyOwned })).status, 400);
+  assert.equal(await draftCollection.countDocuments({ id: 'wrong-image-owner' }), 0);
+  await evaluate(fabricForm + '.requestSubmit(); ' + fabricForm + '.requestSubmit()');
+  await until('document.querySelector("dialog[open]")?.textContent.includes("Fabric published successfully!")', 'manual fabric success popup');
+  const draft = await draftCollection.findOne({ name: 'Manual Silk Fixture' });
+  assert.equal(draft.payload.colors[0].id, 'fabric-colour');
+  assert.equal(draft.payload.colors[0].variantSku, 'SILK-401');
+  assert.equal(draft.payload.colors[0].mainImage, draft.payload.images[0]);
+  assert.equal(draft.payload.colors[0].available, null);
+  assert.equal(draft.payload.description, 'Verified textured sample.');
+  assert.equal(draft.payload.images.length, 2);
+  assert.equal(await draftCollection.countDocuments({ name: 'Manual Silk Fixture' }), 1);
+  const confirmed = await json(await api('/api/admin/drafts?kind=fabric&id=' + draft.id));
+  assert.match(confirmed.displayId, /^DCR-FB-\d{4,}$/);
+  await until('document.querySelector("dialog[open] img")?.naturalWidth===222', 'confirmation uses the designated cover');
+  await button('View Catalogue', 'document.querySelector("dialog[open]")');
+  const manualCard = '[...document.querySelectorAll("article")].find(card => card.querySelector("h2")?.textContent==="Manual Silk Fixture")';
+  await until(`(${manualCard})?.textContent.includes(${JSON.stringify(confirmed.displayId)})`, 'immediately visible fabric card');
+  assert.equal((await api(publicImage, { anonymous: true })).status, 200);
+  assert.equal((await api('/api/admin/fabric-images/' + pending._id, { anonymous: true })).status, 401);
+  assert.equal((await api('/collections/' + draft.id, { anonymous: true })).status, 200);
+  await visit('/collections');
+  const publicCard = '[...document.querySelectorAll("[data-testid=swatch-card]")].find(card => card.textContent.includes("Manual Silk Fixture"))';
+  await until(`(${publicCard})?.textContent.includes("Silk") && (${publicCard}).textContent.includes("Verified textured sample.") && (${publicCard}).querySelector("img").naturalWidth===222`, 'fresh public catalogue shows saved fabric and cover');
+  await visit('/collections/' + draft.id);
+  await until('document.querySelector("[data-testid=fabric-viewer] img")?.naturalWidth===222', 'public product primary image');
+  await evaluate('document.querySelector(\'[aria-label="View fabric reference 2"]\').click()');
+  await until('document.querySelector(\'[aria-label="Fabric photograph gallery"] button[tabindex="0"] img\')?.naturalWidth===111', 'public product additional image');
+
+  stage = 'published fabric handoff to Design Studio';
+  const previewPath = '/api/fabrics/studio?id=' + draft.id;
+  const [studioRecord] = await json(await api(previewPath, { anonymous: true }));
+  assert.equal(studioRecord.studioPreviews['fabric-colour'].hex, '#365ead');
+  assert.equal(studioRecord.studioPreviews['fabric-colour'].texture, undefined);
+  const studioConfig = 'JSON.parse(localStorage.getItem("dcorhome-visualizer-v1")||"null")';
+  const studioKey = layer => JSON.stringify('published:' + layer + ':' + draft.id);
+  const showStudio = async layer => {
+    await evaluate('[...document.querySelectorAll("summary")].find(node=>node.textContent==="Visualize this Fabric").click()');
+    await fill('[aria-label="Apply fabric to layer"]', layer);
+    await button('Design Curtains With This Fabric');
+    await until(`location.pathname==="/studio" && (${studioConfig})?.${layer}.materialId===${studioKey(layer)} && document.querySelector("[data-render-state=ready]")`, 'ready Studio ' + layer + ' preview');
+    const chosen = await evaluate(`(${studioConfig}).${layer}`);
+    assert.equal(chosen.fabricId, draft.id);
+    assert.equal(chosen.variantId, 'fabric-colour');
+    assert.match(await evaluate(`document.querySelector("#studio-${layer}-panel").innerText`), /Manual Silk Fixture.*SILK-401/s);
+  };
+  await showStudio('main');
+  assert.match(await evaluate('document.querySelector("#studio-main-panel").innerText'), /Approximate colour preview/);
+  const studioDesign = await evaluate(studioConfig);
+  const studioImage = fs.readFileSync(fabricImage2).toString('base64');
+  const savedStudio = await json(await api('/api/design-catalogue', { method: 'POST', body: { name: 'Published fabric study', design: studioDesign, image: studioImage } }), 201);
+  assert.ok(savedStudio.item.fabrics.some(layer => layer.fabric === draft.name && layer.shade === 'Manual Silk Fixture'));
+  await call('Page.navigate', { url: base + '/studio?catalogue=' + savedStudio.item.id });
+  await until(`location.search.includes(${JSON.stringify(savedStudio.item.id)}) && document.querySelector("[data-render-state=ready]")`, 'saved published fabric design reopens');
+  await evaluate('[...document.querySelectorAll("a")].find(link=>link.textContent.trim()==="Enquire About This Design").click()');
+  await until('location.pathname==="/contact" && document.body.innerText.includes("SILK-401")', 'Studio enquiry retains published fabric SKU');
+  const studioTexture = draft.payload.images[1];
+  await draftCollection.updateOne({ _id: draft._id }, { $set: { 'publicPayload.colors.0.textureImage': studioTexture } });
+  const [withTexture] = await json(await api(previewPath, { anonymous: true }));
+  const textureUrl = withTexture.studioPreviews['fabric-colour'].texture;
+  assert.equal(textureUrl, studioTexture.replace('/api/admin/fabric-images/', '/api/fabrics/images/'));
+  await visit('/collections/' + draft.id);
+  await showStudio('sheer');
+  await until('document.querySelector("#studio-sheer-panel [data-material-id][aria-pressed=true]")', 'sheer material selected');
+  assert.ok((await evaluate('document.querySelector("#studio-sheer-panel [data-material-id][aria-pressed=true] img").getAttribute("src")')).includes(textureUrl));
+  assert.match(await evaluate('document.querySelector("#studio-sheer-panel").innerText'), /Confirm your shade and texture/);
+  const sheerHandoff = await evaluate('location.href');
+  await draftCollection.updateOne({ _id: draft._id }, { $set: { 'publicPayload.usage': ['main'] } });
+  await call('Page.navigate', { url: sheerHandoff });
+  await until('document.querySelector("[role=alert]")?.textContent.includes("selected curtain layer")', 'incompatible sheer handoff rejected');
+  await draftCollection.updateOne({ _id: draft._id }, { $set: { 'publicPayload.usage': draft.payload.usage }, $unset: { 'publicPayload.colors.0.textureImage': '' } });
+  await visit('/collections/' + draft.id);
+
+  stage = 'published fabric quotation and swatch requests';
+  const submitFabricEnquiry = (fabricId, variantId, consent = true) => fetch(base + '/api/enquiries', {
+    method: 'POST',
+    headers: { Origin: base, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({
+      name: 'Fabric enquiry fixture', email: 'fixture@example.invalid', catalogueFabricId: fabricId, variantId,
+      requestPurpose: 'quote', enquiryType: 'Request a Quotation', consent,
+    }),
+  });
+  const generated = draft.publicPayload.colors[0];
+  await draftCollection.updateOne({ _id: draft._id }, { $push: { 'publicPayload.colors': { $each: [
+    { ...generated, id: 'unavailable', available: false },
+    { ...generated, id: 'inactive', active: false },
+  ] } } });
+  for (const variantId of ['unknown', 'unavailable', 'inactive', '']) {
+    assert.equal((await submitFabricEnquiry(draft.id, variantId)).status, 400);
+  }
+  assert.equal((await submitFabricEnquiry(draft.id, generated.id, false)).status, 400);
+  assert.equal(await db.collection('enquiries').countDocuments({ kind: 'customer-enquiry' }), 0);
+
+  const dialog = 'document.querySelector("dialog[open]")';
+  const receipts = [];
+  for (const [purpose, open, close] of [
+    ['quote', 'Request a Quote', 'Close quote'],
+    ['swatch', 'Request a Swatch', 'Close swatch enquiry'],
+  ]) {
+    await button(open, 'document');
+    await until(dialog + '?.querySelector("form")', purpose + ' form');
+    await fill('[name=name]', 'Published Fabric ' + purpose, dialog);
+    await fill('[name=email]', purpose + '.fixture@example.invalid', dialog);
+    if (purpose === 'quote') await fill('[name=quantityMetres]', '12', dialog);
+    await evaluate(dialog + '.querySelector("[name=consent]").click()');
+    await evaluate(dialog + '.querySelector("form").requestSubmit();' + dialog + '.querySelector("form").requestSubmit()');
+    await until(dialog + '?.querySelector("[role=status]")?.textContent.includes("has been saved")', purpose + ' saved receipt');
+    const receipt = await evaluate(dialog + '.querySelector("[role=status]").textContent');
+    receipts.push(receipt.match(/DCOR-\d{8}-[A-F0-9]{24}/)[0]);
+    await button(close, dialog);
+  }
+  const submitted = await db.collection('enquiries').find({ reference: { $in: receipts } }).toArray();
+  assert.equal(await db.collection('enquiries').countDocuments({ 'data.selectedFabric.fabricId': draft.id }), 2);
+  assert.equal(submitted.length, 2);
+  for (const enquiry of submitted) {
+    const selected = enquiry.data.selectedFabric;
+    assert.equal(selected.name, draft.name);
+    assert.equal(selected.variantId, generated.id);
+    assert.equal(selected.variantSku, generated.variantSku);
+    assert.equal(selected.quantityMetres, enquiry.data.requestPurpose === 'quote' ? 12 : null);
+    assert.ok(enquiry.data.consentAt);
+  }
+  const studioEnquiry = await fetch(base + '/api/enquiries', {
+    method: 'POST',
+    headers: { Origin: base, 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ name: 'Studio enquiry fixture', email: 'studio.fixture@example.invalid', consent: true, visualizer: studioDesign }),
+  });
+  const savedEnquiry = await json(studioEnquiry, 201);
+  const savedDesignDetails = await db.collection('enquiries').findOne({ reference: savedEnquiry.reference });
+  assert.ok(savedDesignDetails.data.designDetails.rows.some(row => row.label === 'Main Curtain SKU' && row.value === 'SILK-401'));
+  await visit('/admin/enquiries');
+  for (const [index, reference] of receipts.entries()) {
+    const row = '[...document.querySelectorAll("tbody tr, [aria-label=\\"Customer enquiries\\"] article")].find(row=>row.getClientRects().length && row.textContent.includes(' + JSON.stringify(reference) + '))';
+    await button('View', row);
+    const details = 'document.querySelector(\'[aria-label="Enquiry details"]\')';
+    await until(details + '?.textContent.includes("SILK-401")', 'admin details show published shade and SKU');
+    assert.match(await evaluate(details + '.textContent'), index === 0 ? /Request a Quotation/ : /Curtain Fabric Enquiry/);
+    if (index < receipts.length - 1) await visit('/admin/enquiries');
+  }
+
+  stage = 'fabric preview and editing retain published images';
+  await visit('/admin/fabrics');
+  await until(`(${manualCard})?.querySelector("img").naturalWidth === 222`, 'cover persists after refresh');
+  await button('Preview', manualCard);
+  await until('document.querySelector("dialog[open]")?.textContent.includes("Verified textured sample.")', 'formatted full fabric details');
+  assert.equal(await evaluate('!!document.querySelector("dialog[open] pre")'), false);
+  assert.equal(await evaluate('document.querySelectorAll(\'dialog[open] [aria-label="Saved images"] button\').length'), 2);
+  await evaluate('document.querySelector(\'dialog[open] [aria-label="Show image 2"]\').click()');
+  await until('document.querySelector("dialog[open] [aria-label=\\\"Saved images\\\"] > div img")?.naturalWidth===111', 'second uploaded fabric image');
+  await button('Close', 'document.querySelector("dialog[open]")');
+  await button('Edit Fabric', manualCard);
+  await until(`document.querySelector("form")?.textContent.includes(${JSON.stringify(confirmed.displayId)})`, 'fabric ID appears in editor');
+  await fill('textarea', 'Updated textured sample.', field('Description'));
+  await button('Save', fabricForm);
+  await until(`document.querySelector("dialog[open]")?.textContent.includes("Fabric updated successfully!") && document.querySelector("dialog[open]").textContent.includes(${JSON.stringify(confirmed.displayId)})`, 'edit keeps ID and shows confirmation');
+  await button('View Catalogue', 'document.querySelector("dialog[open]")');
+  const edited = await draftCollection.findOne({ _id: draft._id });
+  assert.deepEqual(edited.payload.images, draft.payload.images);
+  assert.equal(edited.publicPayload.description, 'Updated textured sample.');
+  stage = 'deactivating a published fabric hides its page and images';
+  await button('Edit Fabric', manualCard);
+  await until(field('Active') + '?.querySelector("select")', 'active field to open');
+  await fill('select', 'false', field('Active'));
+  await button('Save', fabricForm);
+  await button('View Catalogue', 'document.querySelector("dialog[open]")');
+  assert.equal((await api(publicImage, { anonymous: true })).status, 404);
+  assert.equal((await api('/collections/' + draft.id, { anonymous: true })).status, 404);
+  assert.deepEqual(await json(await api(previewPath, { anonymous: true })), []);
+  assert.equal((await submitFabricEnquiry(draft.id, generated.id)).status, 400);
+
+  stage = 'editing a previously saved private fabric preserves shades and specifications';
+  const old = { ...fixture('earlier-fabric', 'Earlier Fabric'), weightGsm: 210, customProperties: [{ label: 'Finish', value: 'Brushed' }] };
+  await json(await api('/api/admin/drafts', { method: 'POST', body: { kind: 'fabric', id: old.id, name: old.name, revision: 0, payload: old } }));
+  await visit('/admin/fabrics');
+  const oldCard = '[...document.querySelectorAll("article")].find(card => card.querySelector("h2")?.textContent==="Earlier Fabric")';
+  await button('Edit Fabric', oldCard);
+  await until('document.querySelector("form h2")?.textContent==="Edit Fabric"', 'earlier fabric editor');
+  assert.equal(await evaluate('/Colour shades|Fabric Properties|Custom properties/i.test(document.querySelector("form").innerText)'), false);
+  await fill('textarea', 'Edited earlier fabric.', field('Description'));
+  await button('Save', fabricForm);
+  await button('View Catalogue', 'document.querySelector("dialog[open]")');
+  const preserved = await draftCollection.findOne({ id: old.id });
+  assert.deepEqual(preserved.payload.colors, old.colors);
+  assert.deepEqual(preserved.payload.customProperties, old.customProperties);
+  assert.equal(preserved.payload.weightGsm, old.weightGsm);
+  assert.equal((await api('/collections/' + old.id, { anonymous: true })).status, 404);
+  assert.deepEqual(await json(await api('/api/fabrics/studio?id=' + old.id, { anonymous: true })), []);
+  assert.equal((await submitFabricEnquiry(old.id, old.colors[0].id)).status, 400);
+  stage = 'browser single CSV, existing editor and draft save';
+  await button('Import Excel');
   await until('document.querySelector("#fabric-import-title")', 'import section');
   const downloadedTemplate = path.join(output, 'dcorhome-fabric-import.xlsx');
   if (fs.existsSync(downloadedTemplate)) fs.unlinkSync(downloadedTemplate);
@@ -205,7 +439,6 @@ async function run() {
   const csvPath = path.join(output, 'single.csv');
   fs.writeFileSync(csvPath, 'Title, Category, Source, Shade ID, Color, Color Code, Shade Family, Hex, Image URL\nSingle Linen,Linen,demo,ivory,Ivory,IV,White,#ECE4CE,/images/living-drapery.jpg\n');
   await upload('input[aria-label="Choose spreadsheet"]', csvPath);
-  const field = name => 'Array.from(document.querySelectorAll("form label")).find(label => label.firstChild?.textContent.trim().toLowerCase() === ' + JSON.stringify(name.toLowerCase()) + ')';
   await until('document.querySelector("form h2")?.textContent === "Add Fabric" && ' + field('Name') + '?.querySelector("input").value === "Single Linen"', 'automatically populated form');
   assert.equal(await evaluate('(' + field('ID') + ').querySelector("input").value'), 'single-linen');
   assert.equal(await evaluate('(' + field('Category ID') + ').querySelector("input").value'), 'linen');

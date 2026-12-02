@@ -14,10 +14,11 @@ export function selectFabricImage(file: File): SelectedFabricImage {
   return { path: draftImagePath('draft-' + crypto.randomUUID() + '.' + fabricImageTypes[contentType]), file, contentType, preview: URL.createObjectURL(file) };
 }
 
-export async function uploadFabricImage(fabricId: string, image: SelectedFabricImage) {
+export async function uploadFabricImage(fabricId: string, image: SelectedFabricImage, kind: 'fabric' | 'design' = 'fabric') {
   const { file, contentType, path } = image;
   for (let offset = 0, part = 0; offset < file.size; offset += fabricImageChunkSize, part++) {
     const params = new URLSearchParams({ fabric: fabricId, size: String(file.size), part: String(part) });
+    if (kind === 'design') params.set('kind', kind);
     const response = await fetch(path + '?' + params, {
       method: 'PUT', headers: { 'Content-Type': contentType }, body: file.slice(offset, offset + fabricImageChunkSize),
     });

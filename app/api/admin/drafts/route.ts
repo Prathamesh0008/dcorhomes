@@ -1,29 +1,43 @@
 // app\api\admin\drafts
 
 import { NextRequest, NextResponse } from 'next/server';
+import { randomUUID } from 'node:crypto';
 import { requireMemberAdmin, memberJson } from '@/lib/server/members';
-import { draftCollection, draftKind, draftList, draftRecord, validateDraft } from '@/lib/server/admin-drafts';
+import { draftCollection, draftKind, draftList, draftRecord, fabricListItem, validateDraft } from '@/lib/server/admin-drafts';
+import { fabricDisplayId } from '@/lib/server/fabric-display-id';
+import { manualFabricErrors, normalizeManualFabric } from '@/lib/admin-fabric-form';
 import { allFabricRecords } from '@/lib/server/fabric-records';
 import { failure, HttpError, privateHeaders } from '@/lib/server/http';
-import { exportFabricImagePaths } from '@/lib/fabric-images';
-import { reconcileFabricImages, withFabricImageTransaction } from '@/lib/server/fabric-draft-images';
+import { draftImageName, exportFabricImagePaths } from '@/lib/fabric-images';
+import { draftImageForSaving, reconcileFabricImages, withFabricImageTransaction } from '@/lib/server/fabric-draft-images';
 import { writeFabricDrafts } from '@/lib/server/fabric-draft-write';
 import { importEntries, saveFabricImport } from '@/lib/server/fabric-import';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import type { ClientSession } from 'mongodb';
+import { curtainDraftImage, curtainDraftPreviews, listCurtainDesigns } from '@/lib/server/design-catalogue';
+import { ensureCurtainDisplayIds, newCurtainDisplayId } from '@/lib/server/curtain-display-id';
+import { prepareFabricPublication } from '@/lib/server/prepare-fabric-publication';
 export const runtime = 'nodejs';
 
 export async function GET(request: NextRequest) {
   try {
-    await requireMemberAdmin();
+    const actor = await requireMemberAdmin();
     const params = request.nextUrl.searchParams;
     const kind = draftKind(params.get('kind'));
+    if (kind === 'design') {
+      const image = params.get('image');
+      if (image !== null) {
+        const bytes = await curtainDraftImage(image, params.get('full') !== '1', true);
+        return new NextResponse(bytes, { headers: { ...privateHeaders, 'Content-Type': 'image/jpeg' } });
+      }
+      if (params.get('showcase') === '1') return NextResponse.json(await listCurtainDesigns(actor.id), { headers: privateHeaders });
+    }
     if (params.get('summary') === '1') return NextResponse.json(await draftList(kind), { headers: privateHeaders });
     const id = params.get('id');
     if (id !== null) return NextResponse.json(await draftRecord(kind, id), { headers: privateHeaders });
     const collection = await draftCollection();
     // Exports must include every draft, even when the editor's recent-record list is capped.
-    const query = collection.find({ kind }).sort({ updatedAt: -1 });
+    const query = collection.find({ kind }, { projection: { image: 0, thumbnail: 0, publicPayload: 0 } }).sort({ updatedAt: -1 });
     const drafts = await (request.nextUrl.searchParams.get('export') === '1' || (kind === 'fabric' && request.nextUrl.searchParams.get('all') === '1') ? query : query.limit(100)).toArray();
     const published = kind === 'fabric' ? await allFabricRecords() : [];
     if (request.nextUrl.searchParams.get('export') === '1') {
@@ -36,33 +50,86 @@ export async function GET(request: NextRequest) {
 }
 export async function POST(request: NextRequest) {
   try {
-    const actor = await requireMemberAdmin(), input = await memberJson(request, 64000);
+    const actor = await requireMemberAdmin();
+    const designPreview = request.nextUrl.searchParams.get('kind') === 'design';
+    const input = await memberJson(request, designPreview ? 3_500_000 : 64000);
+    if (designPreview && input.kind !== 'design') throw new HttpError(400, 'Choose curtain designs.');
     if (input.kind === 'fabric' && input.fabricImport && typeof input.fabricImport === 'object') {
       const entry = input.fabricImport as Record<string, unknown>;
       const [result] = await saveFabricImport(importEntries([{ row: entry.row, token: entry.token, payload: input.payload, revision: input.revision }]), actor.id, entry.update === true);
       if (result.status === 'failed' || result.status === 'skipped') throw new HttpError(409, result.message);
       return NextResponse.json({ success: true, result }, { headers: privateHeaders });
     }
-    const data = await validateDraft(input);
     if (!Number.isInteger(input.revision) || Number(input.revision) < 0) throw new HttpError(400, 'Reload this draft before saving.');
+    if (!input.id && input.revision === 0 && (input.kind === 'fabric' || input.kind === 'design')) {
+      input.id = randomUUID();
+      if (input.kind === 'fabric' && input.payload && typeof input.payload === 'object' && !Array.isArray(input.payload)) {
+        input.payload = { ...input.payload, id: input.id, slug: input.id };
+      }
+    }
+    let publishFabric = false;
+    const basicEditor = input.kind === 'fabric' && input.editor === 'basic';
+    if (basicEditor && typeof input.id === 'string' && input.payload && typeof input.payload === 'object' && !Array.isArray(input.payload)) {
+      const prior = await (await draftCollection()).findOne({ _id: 'fabric:' + input.id }, { projection: { revision: 1, payload: 1, publicPayload: 1 } });
+      if ((prior?.revision || 0) !== input.revision) throw new HttpError(409, 'This fabric has changed. Reload before saving.');
+      const existing = (prior?.payload as FabricRecord | undefined) ?? (await allFabricRecords()).find(fabric => fabric.id === input.id);
+      const prepared = await prepareFabricPublication(input.payload as Record<string, unknown>, input.id, existing, prior?.publicPayload);
+      if (Object.keys(prepared.errors).length) {
+        return NextResponse.json({ error: Object.values(prepared.errors)[0], fields: prepared.errors }, { status: 400, headers: privateHeaders });
+      }
+      input.payload = prepared.payload;
+      publishFabric = prepared.publish;
+    }
+    if (input.kind === 'fabric' && input.payload && typeof input.payload === 'object' && !Array.isArray(input.payload)) {
+      input.payload = normalizeManualFabric(input.payload as Record<string, unknown>);
+      const errors = manualFabricErrors(input.payload as Record<string, unknown>);
+      if (Object.keys(errors).length) return NextResponse.json({ error: Object.values(errors)[0], fields: errors }, { status: 400, headers: privateHeaders });
+    }
+    const data = await validateDraft(input);
     if (data.kind === 'fabric') {
-      await withFabricImageTransaction(session => writeFabricDrafts([{ payload: data.payload as FabricRecord, revision: Number(input.revision) }], actor.id, session));
-      return NextResponse.json({ success: true }, { headers: privateHeaders });
+      const payload = data.payload as FabricRecord;
+      const displayId = await fabricDisplayId(payload.id);
+      await withFabricImageTransaction(session => writeFabricDrafts([{ payload, revision: Number(input.revision), publish: publishFabric }], actor.id, session));
+      const item = fabricListItem(payload, displayId, Number(input.revision) + 1, publishFabric && payload.active !== false);
+      return NextResponse.json({ success: true, item, payload }, { headers: privateHeaders });
     }
     const collection = await draftCollection();
     const key = `${data.kind}:${data.id}`;
-    const fields = { ...data, updatedAt: new Date(), updatedBy: actor.id, revision: Number(input.revision) + 1 };
-    async function writeDraft() {
+    await ensureCurtainDisplayIds();
+    const previous = input.revision === 0 ? null : await collection.findOne({ _id: key, revision: Number(input.revision) }, {
+      projection: { displayId: 1, gallery: 1, published: 1 },
+    });
+    if (input.revision !== 0 && !previous) throw new HttpError(409, 'This draft has changed. Reload before saving.');
+    if (input.gallery !== undefined && (!Array.isArray(input.gallery) || input.gallery.length > 30 ||
+        input.gallery.some(path => typeof path !== 'string' || !draftImageName(path)) || new Set(input.gallery).size !== input.gallery.length)) {
+      throw new HttpError(400, 'Choose up to 30 distinct curtain images.');
+    }
+    const gallery = (input.gallery as string[] | undefined) ?? previous?.gallery ?? [];
+    const storageKey = 'design:' + data.id;
+    const published = input.published === undefined ? previous?.published === true : input.published === true;
+    const first = gallery[0];
+    const uploaded = first ? await draftImageForSaving(first, storageKey, actor.id) : undefined;
+    const preview = uploaded ? await curtainDraftPreviews(uploaded)
+      : published || input.image !== undefined ? await curtainDraftPreviews(input.image) : {};
+    const revision = Number(input.revision) + 1;
+    const displayId = previous?.displayId ?? await newCurtainDisplayId();
+    const fields = { ...data, ...preview, gallery, displayId, published, updatedAt: new Date(), updatedBy: actor.id, revision };
+    async function writeDesign(session?: ClientSession) {
       if (input.revision === 0) {
-        try { await collection.insertOne({ _id: key, ...fields }); }
+        try { await collection.insertOne({ _id: key, ...fields }, { session }); }
         catch (error) { if ((error as { code?: number }).code === 11000) throw new HttpError(409, 'This draft has changed. Reload before saving.'); throw error; }
       } else {
-        const result = await collection.updateOne({ _id: key, revision: Number(input.revision) }, { $set: fields });
+        const result = await collection.updateOne({ _id: key, revision: Number(input.revision) }, {
+          $set: fields,
+          ...(!('image' in preview) && previous?.gallery?.length ? { $unset: { image: '', thumbnail: '' } } : {}),
+        }, { session });
         if (!result.matchedCount) throw new HttpError(409, 'This draft has changed. Reload before saving.');
       }
+      if (session) await reconcileFabricImages(storageKey, gallery, actor.id, session);
     }
-    await writeDraft();
-    return NextResponse.json({ success: true }, { headers: privateHeaders });
+    if (gallery.length || previous?.gallery?.length) await withFabricImageTransaction(writeDesign);
+    else await writeDesign();
+    return NextResponse.json({ success: true, id: data.id, displayId, revision, published }, { headers: privateHeaders });
   } catch (error) { return failure(error); }
 }
 export async function DELETE(request: NextRequest) {
@@ -72,11 +139,15 @@ export async function DELETE(request: NextRequest) {
     if (typeof input.id !== 'string' || !Number.isInteger(input.revision)) throw new HttpError(400, 'Reload this draft before deleting.');
     const id = input.id, collection = await draftCollection();
     async function deleteDraft(session?: ClientSession) {
-      const result = await collection.deleteOne({ _id: `${kind}:${id}`, revision: Number(input.revision) }, { session });
+      const result = await collection.deleteOne({
+        _id: `${kind}:${id}`, revision: Number(input.revision),
+        ...(kind === 'fabric' ? { $or: [{ publicPayload: { $exists: false } }, { 'publicPayload.active': false }] } : {}),
+      }, { session });
       if (!result.deletedCount) throw new HttpError(409, 'This draft has changed. Reload before deleting.');
-      if (kind === 'fabric' && session) await reconcileFabricImages(id, [], actor.id, session);
+      if (session) await reconcileFabricImages(kind === 'fabric' ? id : 'design:' + id, [], actor.id, session);
     }
-    if (kind === 'fabric') await withFabricImageTransaction(deleteDraft);
+    const design = kind === 'design' ? await collection.findOne({ _id: 'design:' + id, revision: Number(input.revision) }, { projection: { gallery: 1 } }) : null;
+    if (kind === 'fabric' || design?.gallery?.length) await withFabricImageTransaction(deleteDraft);
     else await deleteDraft();
     return NextResponse.json({ success: true }, { headers: privateHeaders });
   } catch (error) { return failure(error); }

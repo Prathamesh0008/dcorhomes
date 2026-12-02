@@ -53,7 +53,7 @@ export async function validateFabricRecord(input:unknown, { allowDraftImages = f
  if(new Set(f.colors.map(c=>c.id)).size!==f.colors.length||new Set(f.colors.map(c=>c.colorCode)).size!==f.colors.length)throw new HttpError(400,'Variant IDs and shade codes must be unique within a fabric.');
  if(f.source==='supplier'&&(!f.sku||f.colors.some(c=>!c.variantSku)))throw new HttpError(400,'Supplier fabric and every shade need actual SKUs.');
  if(f.active!==false&&!f.colors.some(c=>c.active!==false&&c.available!==false))throw new HttpError(400,'Keep at least one selectable shade, or deactivate the fabric.');
- if(f.colors.some(c=>c.active!==false&&c.available===true&&![c.mainImage,c.textureImage,c.drapedImage,c.swatchImage,c.digitalPreviewImage,...(c.images||[])].some(Boolean)))throw new HttpError(400,'Add a shade photograph or digital preview before marking a shade available.');
+ if(f.colors.some(c=>c.active!==false&&c.available===true&&![c.mainImage,c.textureImage,c.drapedImage,c.swatchImage,c.digitalPreviewImage,...(c.images||[]),...(c.digitalPreviewImages||[])].some(Boolean)))throw new HttpError(400,'Add a shade photograph or digital preview before marking a shade available.');
  if(f.pricePerMetre!=null&&!f.currency)throw new HttpError(400,'Price needs a currency.');
  for(const src of fabricImagePaths(f))if(!(allowDraftImages && draftImageName(src)) && !(await imageExists(src)))throw new HttpError(400,'Every image must be an existing catalogue asset or a private fabric draft upload.');
  return f;

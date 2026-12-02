@@ -6,6 +6,7 @@ import { catalogueImage, catalogueNameLimit, catalogueRequest, matchesDesign, ty
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import DesignEditor, { type DraftSource } from './DesignEditor';
 import { control, DesignImage, dialogClass, primary, secondary, useCatalogueDialog } from './controls';
+import DesignSaveConfirmation from './DesignSaveConfirmation';
 
 type PdfResult = Awaited<ReturnType<typeof import('@/lib/catalogue-pdf').createCataloguePdf>>;
 
@@ -70,6 +71,7 @@ export default function DesignExportModal({ entries, initial, records, drafts, l
   const [query, setQuery] = useState('');
   const [title, setTitle] = useState('Dcorhome Curtain Catalogue');
   const [adding, setAdding] = useState(false);
+  const [saved, setSaved] = useState<CatalogueDesign | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -185,6 +187,8 @@ export default function DesignExportModal({ entries, initial, records, drafts, l
       setQuery('');
       setStatus(message);
       setAdding(false);
+      setSaved(item);
     }}/>}
+    {saved && <DesignSaveConfirmation item={{ ...saved, image: catalogueImage(saved.id, true) }} close={() => setSaved(null)}/>}
   </>;
 }

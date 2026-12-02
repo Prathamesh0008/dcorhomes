@@ -34,6 +34,7 @@ export type FabricMaterial = {
   catalogueSource:'demo'|'supplier'; texture?:string; thumbnail?:string; opacityMap?:string;
   patternTexture?:string;
   library?:boolean; opacity:number; sheen:number; textureStrength:number; repeat:number;
+  published?:true;
   colorMode:'tint'|'photographic'|'texture'; status:'sample'|'missing';
   surface?:'woven'|'patterned'|'velvet'|'silk';
 };

@@ -1,6 +1,7 @@
 // lib\admin-draft-list.ts
 export type FabricListItem = {
   id: string;
+  displayId: string;
   name: string;
   record: { category?: string; description?: string; images?: string[] };
   revision: number;
@@ -9,7 +10,11 @@ export type FabricListItem = {
 
 export type DesignListItem = {
   id: string;
+  displayId: string;
   name: string;
+  published: boolean;
+  image?: string;
+  images?: string[];
   design: { sceneId?: string };
   revision?: number;
 };

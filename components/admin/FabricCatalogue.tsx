@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Plus, Search, RefreshCw, Download, Layers3, FileEdit, BookOpen, ImageIcon, MoreHorizontal, ArrowLeft, FileSpreadsheet } from 'lucide-react';
 import schema from '@/lib/curtains/supplier-catalogue.schema.json';
 import dynamic from 'next/dynamic';
@@ -12,12 +12,16 @@ import { uploadFabricImage } from '@/lib/fabric-image-upload';
 import { approvedImagePath, fabricPreviewImage, newFabricData } from '@/lib/fabric-import';
 import type { FabricImportEditor } from './FabricImport';
 import FabricImages, { type SelectedFabricImage } from './FabricImages';
+import { basicFabricErrors, fabricCover } from '@/lib/admin-fabric-form';
+import { CurtainDisplayId, dialogClass, useCatalogueDialog } from '@/components/design-catalogue/controls';
+import DesignSaveConfirmation, { type SavedDesignPreview } from '@/components/design-catalogue/DesignSaveConfirmation';
+import SavedImageGallery from '@/components/design-catalogue/SavedImageGallery';
 const FabricExportModal = dynamic(() => import('./FabricExportModal'));
 const FabricImport = dynamic(() => import('./FabricImport'), { loading: () => <p role="status">Opening fabric import…</p> });
 const draftUrl = '/api/admin/drafts?kind=fabric';
 const listUrl = draftUrl + '&summary=1';
 type RecordData = Record<string, unknown>;
-type FabricDetail = { payload: RecordData; revision: number };
+type FabricDetail = { payload: RecordData; revision: number; displayId?: string; live?: boolean };
 type Rule = { type?: string; enum?: string[]; items?: { type?: string; enum?: string[] }; minimum?: number; maximum?: number; exclusiveMinimum?: number };
 const fields = schema.items.properties as Record<string, Rule>;
 const basic = ['id', 'name', 'category', 'categoryId', 'description', 'source', 'active', 'sku', 'usage', 'compatibleHeadingStyles'];
@@ -29,42 +33,73 @@ const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounde
 const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#20372E] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50';
 const title = (key: string) => key.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
 const parse = (text: string): RecordData | null => { try { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? value as RecordData : null; } catch { return null; } };
-function image(record: RecordData) { return Array.isArray(record.images) && typeof record.images[0] === 'string' ? record.images[0] : ''; }
-function Picture({ record, preview }: { record: RecordData; preview?: string }) { const src = preview || fabricPreviewImage(image(record)); return <div className="grid aspect-[4/3] w-full place-items-center overflow-hidden bg-[#F5F6F2]">{src ? <img src={src} alt="" loading={preview ? 'eager' : 'lazy'} decoding="async" className="h-full w-full object-cover"/> : <ImageIcon size={25} className="text-[#738377]"/>}</div>; }
+function Picture({ record, preview }: { record: RecordData; preview?: string }) {
+  const src = preview || fabricPreviewImage(fabricCover(record) || '');
+  return <div className="grid aspect-[4/3] w-full place-items-center overflow-hidden bg-[#F5F6F2]">{src
+    ? <img src={src} alt="" loading={preview ? 'eager' : 'lazy'} decoding="async" className="h-full w-full object-cover"/>
+    : <ImageIcon size={25} className="text-[#738377]"/>}</div>;
+}
 
-function PreviewDialog({ record, close }: { record: RecordData; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const node = dialog.current!, previous = document.activeElement as HTMLElement | null; node.showModal(); return () => { node.close(); previous?.focus(); }; }, []);
-  const additionalImages = fabricImagePaths(record).filter(path => path !== image(record));
+function detailValue(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (Array.isArray(value)) return value.map(detailValue).filter(Boolean).join(', ');
+  if (value && typeof value === 'object') return Object.entries(value).map(([key, item]) => {
+    const formatted = detailValue(item);
+    return formatted ? title(key) + ' ' + formatted : '';
+  }).filter(Boolean).join(' ? ');
+  return typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+}
+
+function DetailRows({ rows }: { rows: [string, unknown][] }) {
+  const details = rows.map(([label, value]) => [label, detailValue(value)]).filter(([, value]) => value);
+  if (!details.length) return null;
+  return <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-1 text-sm">
+    {details.map(([label, value], index) => <div key={label + index} className="contents">
+      <dt className="break-words font-medium">{label}</dt><dd className="m-0 break-words whitespace-pre-wrap text-[#516458]">{value}</dd>
+    </div>)}
+  </dl>;
+}
+
+function PreviewDialog({ record, displayId, close }: { record: RecordData; displayId: string; close: () => void }) {
+  const dialog = useCatalogueDialog();
+  const id = useId();
+  const name = String(record.name ?? '');
+  const images = fabricImagePaths(record).map(fabricPreviewImage).filter((image): image is string => Boolean(image));
   const shades = Array.isArray(record.colors) ? record.colors.map(objectValue) : [];
-  return (
-    <dialog ref={dialog} aria-labelledby="fabric-preview-title" onCancel={event => { event.preventDefault(); close(); }} className="m-auto w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl border border-[#DFE4DA] bg-white p-0 text-[#20372E] backdrop:bg-black/40">
-      <Picture record={record}/>
-      <div className="p-5">
-        <h2 id="fabric-preview-title" className="break-words text-lg font-medium">{String(record.name ?? '')}</h2>
-        <p className="mt-1 text-sm text-[#738377]">{String(record.category ?? '')}</p>
-        <p className="mt-3 whitespace-pre-wrap break-words text-sm text-[#738377]">{String(record.description ?? '')}</p>
-        <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
-          <dt className="font-medium">Fabric ID</dt><dd className="break-words">{String(record.id ?? '')}</dd>
-          <dt className="font-medium">Source</dt><dd className="capitalize">{String(record.source ?? '')}</dd>
-          {shades.length > 0 && <><dt className="font-medium">Colours</dt><dd className="break-words">{shades.map(shade => String(shade.name ?? shade.colorCode ?? '')).join(', ')}</dd></>}
-        </dl>
-        {additionalImages.length > 0 && <div className="mt-3 grid grid-cols-4 gap-2">
-          {additionalImages.map((path, index) => {
-            const src = fabricPreviewImage(path);
-            return src && <a key={path} href={src} target="_blank" rel="noreferrer" aria-label={`Open fabric image ${index + 1}`}>
-              <img src={src} alt="" loading="lazy" className="aspect-square w-full rounded object-cover"/>
-            </a>;
-          })}
-        </div>}
-        <details className="mt-3 text-sm">
-          <summary className="cursor-pointer font-medium">Full fabric details</summary>
-          <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{JSON.stringify(record, null, 2)}</pre>
-        </details>
-        <button type="button" autoFocus className={`${secondary} mt-4`} onClick={close}>Close</button>
+  const custom = Array.isArray(record.customProperties) ? record.customProperties.map(objectValue) : [];
+  const specifications = propertyKeys.flatMap((key): [string, unknown][] => detailValue(record[key]) ? [[title(key), record[key]]] : []);
+  return <dialog ref={dialog} aria-labelledby={id} onCancel={event => { event.preventDefault(); close(); }} className={dialogClass}>
+    <div className="space-y-4 p-5">
+      <div>
+        <h2 id={id} className="m-0 break-words text-lg font-medium">{name}</h2>
+        <CurtainDisplayId value={displayId}/>
       </div>
-    </dialog>
-  );
+      <SavedImageGallery images={images} name={name}/>
+      <DetailRows rows={[
+        ['Internal fabric ID', record.id], ['Category', record.category], ['Description', record.description],
+        ['Source', record.source], ['Usage', record.usage], ['Heading styles', record.compatibleHeadingStyles],
+        ['Fabric SKU', record.sku], ['Active', record.active],
+      ]}/>
+      {shades.length > 0 && <section className="space-y-2">
+        <h3 className="m-0 text-sm font-medium">Colours</h3>
+        <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2">
+          {shades.map((shade, index) => <li key={String(shade.id ?? index)} className="min-w-0 rounded-md border border-[#DFE4DA] p-2 text-sm">
+            <p className="m-0 flex items-center gap-2 break-all font-medium">
+              {typeof shade.hexPreview === 'string' && /^#[0-9a-f]{6}$/i.test(shade.hexPreview) && <span aria-hidden="true" className="size-4 shrink-0 rounded-full border border-[#DFE4DA]" style={{ backgroundColor: shade.hexPreview }}/>}
+              {String(shade.name ?? shade.colorCode ?? 'Shade')}
+            </p>
+            <DetailRows rows={[['Code', shade.colorCode], ['Family', shade.family], ['SKU', shade.variantSku], ['Availability', shade.available === true ? 'Available' : shade.available === false ? 'Unavailable' : undefined]]}/>
+          </li>)}
+        </ul>
+      </section>}
+      {specifications.length > 0 && <section><h3 className="mb-2 text-sm font-medium">Specifications</h3><DetailRows rows={specifications}/></section>}
+      {custom.some(entry => detailValue(entry.label) && detailValue(entry.value)) && <section>
+        <h3 className="mb-2 text-sm font-medium">Custom properties</h3>
+        <DetailRows rows={custom.flatMap(entry => detailValue(entry.label) ? [[detailValue(entry.label), entry.value]] : [])}/>
+      </section>}
+      <button type="button" autoFocus className={secondary} onClick={close}>Close</button>
+    </div>
+  </dialog>;
 }
 export default function FabricCatalogue() {
   const adminData = useAdminData();
@@ -72,7 +107,12 @@ export default function FabricCatalogue() {
   const [loading, setLoading] = useState(!list), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState(''), [category, setCategory] = useState('all'), [status, setStatus] = useState('all'), [exportOpen, setExportOpen] = useState(false);
-  const [editing, setEditing] = useState(false), [editingId, setEditingId] = useState(''), [revision, setRevision] = useState(0), [json, setJson] = useState(''), [initial, setInitial] = useState(''), [preview, setPreview] = useState<RecordData | null>(null);
+  const [editing, setEditing] = useState(false), [editingId, setEditingId] = useState(''), [revision, setRevision] = useState(0), [json, setJson] = useState(''), [initial, setInitial] = useState(''), [preview, setPreview] = useState<{ record: RecordData; displayId: string } | null>(null);
+  const [displayId, setDisplayId] = useState<string>();
+  const [live, setLive] = useState(false);
+  const [saved, setSaved] = useState<{ item: SavedDesignPreview; message: string } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const saving = useRef(false), form = useRef<HTMLFormElement>(null);
   const [addedKeys, setAddedKeys] = useState<string[]>([]);
   const [propertyToAdd, setPropertyToAdd] = useState('');
   const [exporting, setExporting] = useState(false);
@@ -107,12 +147,13 @@ export default function FabricCatalogue() {
   }, [refreshSavedRecords]);
   useEffect(() => { if (!dirty) return; const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); }; const navigate = (event: MouseEvent) => { const target = event.target; if (!(target instanceof Element)) return; const link = target.closest('a[href]'); if (link && !link.hasAttribute('download') && !window.confirm('Discard unsaved fabric changes?')) { event.preventDefault(); event.stopPropagation(); } }; window.addEventListener('beforeunload', warn); document.addEventListener('click', navigate, true); return () => { window.removeEventListener('beforeunload', warn); document.removeEventListener('click', navigate, true); }; }, [dirty]);
   function canLeave() { return !dirty || window.confirm('Discard unsaved fabric changes?'); }
-  function closeEditor() { if (canLeave()) { clearSelectedImages(); setEditing(false); setImportEditing(null); setMessage(''); } }
+  function closeEditor() { if (canLeave()) { clearSelectedImages(); setEditing(false); setImportEditing(null); setMessage(''); setFieldErrors({}); } }
   function openImport() {
     if (!canLeave()) return;
     clearSelectedImages();
     setEditing(false);
     setMessage('');
+    setFieldErrors({});
     setImportSaved(false);
     setImportOpen(true);
   }
@@ -122,6 +163,7 @@ export default function FabricCatalogue() {
     setAddedKeys([]); setPropertyToAdd('');
     const initial = JSON.stringify(options.entry.payload, null, 2);
     setJson(initial); setInitial(initial); setRevision(options.entry.revision || 0);
+    setDisplayId(undefined); setFieldErrors({});
     setEditingId(''); setMessage(''); setEditing(true); setImportEditing(options);
   }
   function readFabric(id: string) {
@@ -131,26 +173,41 @@ export default function FabricCatalogue() {
     if (busy || refreshing || !canLeave()) return;
     setBusy(true); setMessage('');
     try {
-      const { payload, revision } = item ? await readFabric(item.id) : { payload: newFabricData(), revision: 0 };
+      const id = item?.id ?? crypto.randomUUID();
+      const detail: FabricDetail = item ? await readFabric(item.id) : { payload: { ...newFabricData(), id, slug: id }, revision: 0 };
       clearSelectedImages();
       setAddedKeys([]); setPropertyToAdd('');
-      const text = JSON.stringify(payload, null, 2);
-      setJson(text); setInitial(text); setEditingId(item?.id || ''); setRevision(revision); setEditing(true);
+      const text = JSON.stringify(detail.payload, null, 2);
+      setJson(text); setInitial(text); setEditingId(item?.id || ''); setRevision(detail.revision); setEditing(true);
+      setDisplayId(detail.displayId); setLive(detail.live === true); setFieldErrors({});
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to open fabric.'); }
     finally { setBusy(false); }
   }
   async function openPreview(item: Item) {
     if (busy || refreshing) return;
     setBusy(true); setMessage('');
-    try { setPreview((await readFabric(item.id)).payload); }
+    try { const detail = await readFabric(item.id); setPreview({ record: detail.payload, displayId: detail.displayId || item.displayId }); }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to preview fabric.'); }
     finally { setBusy(false); }
   }
-  function update(key: string, value: unknown) {
+  function update(key: string, value: unknown, errorKey = key) {
     if (!record) return;
     const next = { ...record }; if (value === undefined) delete next[key]; else next[key] = value;
     if (key === 'id' && !editingId) next.slug = value;
     setJson(JSON.stringify(next, null, 2));
+    setFieldErrors(previous => Object.fromEntries(Object.entries(previous).filter(([field]) => field !== key && field !== errorKey && !field.startsWith(errorKey + '.'))));
+  }
+  function showFieldErrors(errors: Record<string, string>) {
+    setFieldErrors(errors);
+    setMessage('');
+    requestAnimationFrame(() => {
+      const invalid = form.current?.querySelector<HTMLElement>('[data-invalid="true"]');
+      invalid?.scrollIntoView({ block: 'center' });
+      invalid?.querySelector<HTMLElement>('input:not([hidden]), select, textarea, button')?.focus({ preventScroll: true });
+    });
+  }
+  function fieldError(key: string) {
+    return fieldErrors[key] && <span role="alert" className="mt-1 block text-xs text-[#99463b]">{fieldErrors[key]}</span>;
   }
   async function exportAll() {
     if (exporting || busy) return;
@@ -169,19 +226,29 @@ export default function FabricCatalogue() {
     finally { setExporting(false); }
   }
   async function save(event: FormEvent) {
-    event.preventDefault(); if (!record || busy) { if (!record) setMessage('Enter valid JSON before saving.'); return; }
-    const normalized = importEditing ? mapFabricImagePaths(record, path => approvedImagePath(path, window.location.origin)) as RecordData : record;
+    event.preventDefault();
+    if (!record || busy || saving.current) return;
+    const normalized = importEditing ? mapFabricImagePaths(record, path => approvedImagePath(path, window.location.origin)) as RecordData
+      : { ...record, name: typeof record.name === 'string' ? record.name.trim() : record.name };
     if (importEditing && (!importEditing.single || importEditing.duplicate)) {
       Object.values(selectedImages).forEach(image => selectedImageUrls.current.delete(image.preview));
       importEditing.apply(normalized, selectedImages);
       clearSelectedImages(); setEditing(false); setImportEditing(null); setMessage('');
       return;
     }
-    if (typeof record.id !== 'string' || !/^[a-z0-9][a-z0-9-]{1,59}$/.test(record.id) || typeof record.name !== 'string' || record.name.trim().length < 2) { setMessage('Enter a stable lowercase fabric ID and a name of at least two characters.'); return; }
+    if (typeof record.id !== 'string' || !/^[a-z0-9][a-z0-9-]{1,59}$/.test(record.id)) { setMessage('Enter a stable lowercase fabric ID.'); return; }
     if (editingId && record.id !== editingId) { setMessage('The stable ID of an existing fabric cannot be changed.'); return; }
     if (!importEditing && !editingId && list?.items.some(item => item.id === record.id)) { setMessage('This fabric ID already exists. Use Edit Fabric to update it.'); return; }
-    if (!Array.isArray(record.colors) || !record.colors.length) { setMessage('Add at least one colour shade before saving.'); return; }
-    if (normalized.source === 'supplier' && (!normalized.sku || (!importEditing && !normalized.categoryId))) { setMessage('Supplier records require an actual SKU and material category ID.'); return; }
+    if (!importEditing) {
+      const errors = basicFabricErrors(normalized, !editingId || (live && normalized.active !== false));
+      if (!editingId && (typeof normalized.description !== 'string' || !normalized.description.trim())) errors.description = 'Enter a fabric description.';
+      if (Object.keys(errors).length) { showFieldErrors(errors); return; }
+    } else {
+      if (typeof record.name !== 'string' || record.name.trim().length < 2) { setMessage('Enter a fabric name of at least two characters.'); return; }
+      if (!Array.isArray(record.colors) || !record.colors.length) { setMessage('Add at least one colour shade before saving.'); return; }
+      if (normalized.source === 'supplier' && !normalized.sku) { setMessage('Supplier records require an actual SKU.'); return; }
+    }
+    saving.current = true;
     setBusy(true); setMessage('');
     try {
       for (const path of fabricImagePaths(normalized)) {
@@ -189,11 +256,21 @@ export default function FabricCatalogue() {
         if (selected) await uploadFabricImage(record.id, selected);
       }
       const response = await fetch('/api/admin/drafts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-        kind: 'fabric', id: record.id, name: record.name, payload: normalized,
+        kind: 'fabric', id: record.id, name: normalized.name, payload: normalized,
         revision: importEditing && record.id !== importEditing.entry.payload.id ? 0 : revision,
-        ...(importEditing ? { fabricImport: { row: importEditing.entry.row, token: importEditing.entry.token, update: false } } : {}),
+        ...(importEditing ? { fabricImport: { row: importEditing.entry.row, token: importEditing.entry.token, update: false } } : { editor: 'basic' }),
       }) });
-      const data = await response.json(); if (!response.ok) throw Error(data.error || 'Unable to save draft.');
+      const data = await response.json();
+      if (!response.ok) {
+        if (data.fields) { showFieldErrors(data.fields); return; }
+        const error = String(data.error || 'Unable to save draft.');
+        const match = error.match(/^fabric\.([\w.\[\]]+):/);
+        if (!importEditing && match) {
+          const path = match[1].replace(/\[(\d+)\]/g, '.$1');
+          showFieldErrors({ [path.startsWith('images.') ? 'images' : path]: error });
+        }
+        throw Error(error);
+      }
       clearSelectedImages();
       if (importEditing) {
         importEditing.saved(data.result, normalized);
@@ -202,13 +279,19 @@ export default function FabricCatalogue() {
         try { await refreshImportedRecords(); } catch { setMessage('Draft saved, but the catalogue could not be refreshed. Reload records to try again.'); }
         return;
       }
-      const saved = JSON.stringify(record, null, 2); setJson(saved); setInitial(saved); setEditingId(record.id); setRevision(revision + 1);
+      const item: Item = data.item;
+      const savedText = JSON.stringify(data.payload, null, 2);
+      setJson(savedText); setInitial(savedText); setEditingId(item.id); setRevision(item.revision); setDisplayId(item.displayId);
+      setFieldErrors({});
+      setList(previous => ({ items: [item, ...(previous?.items ?? []).filter(row => row.id !== item.id)], publishedCount: previous?.publishedCount ?? 0 }));
+      setPage(1); setQuery(''); setCategory('all'); setStatus('all');
+      if (!editingId) setEditing(false);
+      setSaved({ item: { name: item.name, displayId: item.displayId, image: fabricPreviewImage(item.record.images?.[0] ?? '') },
+        message: editingId ? 'Fabric updated successfully!' : 'Fabric published successfully!' });
       try {
         await refreshSavedRecords();
-        if (!editingId) setEditing(false);
-        setMessage('Draft saved. Export and review it before publishing.');
       } catch { setMessage('Draft saved, but the catalogue could not be refreshed. Reload records to try again.'); }
-    } catch (e) { setMessage(e instanceof Error ? e.message : 'Unable to save draft.'); } finally { setBusy(false); }
+    } catch (e) { setMessage(e instanceof Error ? e.message : 'Unable to save draft.'); } finally { saving.current = false; setBusy(false); }
   }
   async function remove(item: Item) {
     if (!window.confirm('Remove this private draft? Published records are preserved.')) return;
@@ -220,25 +303,28 @@ export default function FabricCatalogue() {
   const draftCount = useMemo(() => list?.items.filter(item => item.status === 'draft').length, [list]);
   const visible = useMemo(() => {
     const search = query.trim().toLowerCase();
-    const matching = (list?.items || []).filter(item => (status === 'all' || item.status === status) && (category === 'all' || item.record.category === category) && [item.name, item.id, item.record.category].join(' ').toLowerCase().includes(search));
+    const matching = (list?.items || []).filter(item => (status === 'all' || item.status === status) && (category === 'all' || item.record.category === category) && [item.name, item.id, item.displayId, item.record.category].join(' ').toLowerCase().includes(search));
     return [...matching.filter(item => item.status === 'draft'), ...matching.filter(item => item.status === 'published')];
   }, [list, query, category, status]);
   const pages = Math.max(1, Math.ceil(visible.length / adminPageSize));
   const activePage = Math.min(page, pages);
   const pageItems = visible.slice((activePage - 1) * adminPageSize, activePage * adminPageSize);
   function field(key: string) {
-    const rule = fields[key], value = record?.[key], required = schema.items.required.includes(key), readOnly = !!editingId && (key === 'id' || key === 'slug');
+    const rule = fields[key], value = record?.[key], required = schema.items.required.includes(key) || record?.source === 'supplier' && (key === 'sku' || key === 'categoryId'), readOnly = !!editingId && (key === 'id' || key === 'slug');
     if (!rule || !record) return null;
     if (key === 'colors' || key === 'customProperties') return null;
+    const invalid = Boolean(fieldErrors[key]);
     let input;
-    if (key === 'patternRepeatCm') input = <div className="grid grid-cols-2 gap-2">{['horizontal','vertical'].map(axis => <label key={axis} className="text-xs capitalize">{axis} (cm)<input type="number" min={0} step="any" className={control} value={String(objectValue(value)[axis] ?? '')} onChange={e => update(key, { horizontal: 0, vertical: 0, ...objectValue(value), [axis]: e.target.value === '' ? undefined : Number(e.target.value) })}/></label>)}</div>;
-    else if (rule.enum) input = <select className={control} value={typeof value === 'string' ? value : ''} onChange={e => update(key, e.target.value)}><option value="">Select</option>{rule.enum.map(option => <option key={option} value={option}>{option}</option>)}</select>;
-    else if (rule.type === 'boolean') input = <select className={control} value={value === undefined ? '' : String(value)} onChange={e => update(key, e.target.value === '' ? undefined : e.target.value === 'true')}><option value="">Default</option><option value="true">Yes</option><option value="false">No</option></select>;
-    else if (rule.type === 'array' && rule.items?.enum) input = <div className="mt-2 flex flex-wrap gap-3">{rule.items.enum.map(option => <label key={option} className="flex items-center gap-2 text-sm font-normal"><input type="checkbox" checked={Array.isArray(value) && value.includes(option)} onChange={e => { const previous = Array.isArray(value) ? value : []; update(key, e.target.checked ? [...previous, option] : previous.filter(v => v !== option)); }} className="accent-[#20372E]"/>{option}</label>)}</div>;
-    else if (rule.type === 'array') input = <textarea className={`${control} min-h-24`} value={Array.isArray(value) ? value.join('\n') : ''} onChange={e => update(key, e.target.value === '' ? [] : e.target.value.split('\n'))} placeholder="One value per line"/>;
-    else if (key === 'description' || key === 'careInstructions') input = <textarea className={`${control} min-h-24`} value={typeof value === 'string' ? value : ''} onChange={e => update(key, e.target.value)}/>;
-    else input = <input className={control} readOnly={readOnly} type={rule.type === 'number' ? 'number' : 'text'} step={rule.type === 'number' ? 'any' : undefined} min={rule.minimum ?? (rule.exclusiveMinimum !== undefined ? rule.exclusiveMinimum : undefined)} max={rule.maximum} value={typeof value === 'string' || typeof value === 'number' ? value : ''} onChange={e => update(key, rule.type === 'number' ? (e.target.value === '' ? undefined : Number(e.target.value)) : (e.target.value === '' && !required ? undefined : e.target.value))}/>;
-    return <label key={key} className="block min-w-0 text-xs font-medium">{title(key)}{required ? ' *' : ''}{input}</label>;
+    if (key === 'patternRepeatCm') input = <div className="grid grid-cols-2 gap-2">{['horizontal','vertical'].map(axis => <label key={axis} className="text-xs capitalize">{axis} (cm)<input aria-invalid={invalid} type="number" min={0} step="any" className={control} value={String(objectValue(value)[axis] ?? '')} onChange={e => update(key, { horizontal: 0, vertical: 0, ...objectValue(value), [axis]: e.target.value === '' ? undefined : Number(e.target.value) })}/></label>)}</div>;
+    else if (rule.enum) input = <select aria-invalid={invalid} className={control} value={typeof value === 'string' ? value : ''} onChange={e => update(key, e.target.value)}><option value="">Select</option>{rule.enum.map(option => <option key={option} value={option}>{option}</option>)}</select>;
+    else if (rule.type === 'boolean') input = <select aria-invalid={invalid} className={control} value={value === undefined ? '' : String(value)} onChange={e => update(key, e.target.value === '' ? undefined : e.target.value === 'true')}><option value="">Default</option><option value="true">Yes</option><option value="false">No</option></select>;
+    else if (rule.type === 'array' && rule.items?.enum) input = <div className="mt-2 flex flex-wrap gap-3">{rule.items.enum.map(option => <label key={option} className="flex items-center gap-2 text-sm font-normal"><input aria-invalid={invalid} type="checkbox" checked={Array.isArray(value) && value.includes(option)} onChange={e => { const previous = Array.isArray(value) ? value : []; update(key, e.target.checked ? [...previous, option] : previous.filter(v => v !== option)); }} className="accent-[#20372E]"/>{option}</label>)}</div>;
+    else if (rule.type === 'array') input = <textarea aria-invalid={invalid} className={`${control} min-h-24`} value={Array.isArray(value) ? value.join('\n') : ''} onChange={e => update(key, e.target.value === '' ? [] : e.target.value.split('\n'))} placeholder="One value per line"/>;
+    else if (key === 'description' || key === 'careInstructions') input = <textarea aria-invalid={invalid} className={`${control} min-h-24`} value={typeof value === 'string' ? value : ''} onChange={e => update(key, e.target.value)}/>;
+    else input = <input aria-invalid={invalid} className={control} readOnly={readOnly} type={rule.type === 'number' ? 'number' : 'text'} step={rule.type === 'number' ? 'any' : undefined} min={rule.minimum ?? (rule.exclusiveMinimum !== undefined ? rule.exclusiveMinimum : undefined)} max={rule.maximum} value={typeof value === 'string' || typeof value === 'number' ? value : ''} onChange={e => update(key, rule.type === 'number' ? (e.target.value === '' ? undefined : Number(e.target.value)) : (e.target.value === '' && !required ? undefined : e.target.value))}/>;
+    return <label key={key} data-invalid={Boolean(fieldErrors[key])} className="block min-w-0 text-xs font-medium data-[invalid=true]:text-[#99463b] data-[invalid=true]:[&_input]:border-[#99463b] data-[invalid=true]:[&_select]:border-[#99463b] data-[invalid=true]:[&_textarea]:border-[#99463b]">
+      {title(key)}{required ? ' *' : ''}{input}{fieldError(key)}
+    </label>;
   }
   const shownKeys = propertyKeys.filter(key => addedKeys.includes(key) || hasValue(record?.[key]));
   const shades = Array.isArray(record?.colors) ? record.colors.map(objectValue) : [];
@@ -253,7 +339,7 @@ export default function FabricCatalogue() {
     if (!record) return;
     const path = gallery[index];
     const images = gallery.flatMap((item, i) => i !== index ? [item] : replacement ? [replacement] : []);
-    const next = draftImageName(path) && !images.includes(path)
+    const next = importEditing && draftImageName(path) && !images.includes(path)
       ? mapFabricImagePaths(record, value => value === path ? replacement : value)
       : record;
     setJson(JSON.stringify({ ...next, images }, null, 2));
@@ -270,7 +356,7 @@ export default function FabricCatalogue() {
     else editImage(index, files[0].path);
   }
   function changeShade(index: number, key: string, value: unknown) {
-    update('colors', shades.map((shade, i) => i === index ? { ...shade, [key]: value } : shade));
+    update('colors', shades.map((shade, i) => i === index ? { ...shade, [key]: value } : shade), 'colors.' + index + '.' + key);
   }
   function changeCustom(index: number, key: string, value: string) {
     update('customProperties', custom.map((entry, i) => i === index ? { ...entry, [key]: value } : entry));
@@ -279,16 +365,26 @@ export default function FabricCatalogue() {
   {exportOpen && <FabricExportModal currentId={editing ? editingId : ''} close={() => setExportOpen(false)}/>}
   {message && <p role="status" className="rounded-lg border border-[#DFE4DA] bg-white p-3 text-sm">{message}</p>}
   {importOpen && <div hidden={editing}><FabricImport close={() => setImportOpen(false)} edit={editImport} refresh={refreshImportedRecords}/></div>}
-  {importOpen && !importSaved && !editing ? null : editing ? <><button type="button" className={secondary} disabled={busy} onClick={closeEditor}><ArrowLeft size={16}/>{importEditing ? 'Back to import' : 'Back to catalogue'}</button><form onSubmit={save} className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]"><fieldset disabled={busy} className="m-0 min-w-0 space-y-4 p-0"><div className="rounded-xl border border-[#DFE4DA] bg-white p-5"><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-medium">{editingId ? 'Edit Fabric' : 'Add Fabric'}</h2>{!editingId && !importEditing && <button type="button" className={secondary} onClick={openImport}><FileSpreadsheet size={16}/>Import Excel</button>}</div>{importEditing && <p className="mt-2 text-xs">Spreadsheet row {importEditing.entry.row}{importEditing.duplicate ? ' ? Existing ' + importEditing.duplicate + '. Use the import preview to approve updates.' : ''}</p>}<p className="mt-1 text-xs text-[#738377]">Changes remain private drafts until reviewed and deployed.</p><h3 className="mb-4 mt-6 text-sm font-medium">Basic Information</h3>{record ? <div className="grid gap-4 sm:grid-cols-2">{basic.map(field)}</div> : <p role="alert" className="text-sm text-[#99463b]">Correct the JSON below to edit structured fields.</p>}</div><FabricImages paths={gallery} selected={selectedImages} shades={shadeUses} disabled={busy || !record} onSelect={selectImages} onRemove={editImage} onCover={index => update('images', [gallery[index], ...gallery.filter((_, i) => i !== index)])} onShade={(value, path) => {
+  {importOpen && !importSaved && !editing ? null : editing ? <><button type="button" className={secondary} disabled={busy} onClick={closeEditor}><ArrowLeft size={16}/>{importEditing ? 'Back to import' : 'Back to catalogue'}</button><form ref={form} onSubmit={save} className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]"><fieldset disabled={busy} className="m-0 min-w-0 space-y-4 p-0"><div className="rounded-xl border border-[#DFE4DA] bg-white p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="m-0 text-lg font-medium">{editingId ? 'Edit Fabric' : 'Add Fabric'}</h2><CurtainDisplayId value={displayId}/></div></div>{importEditing && <p className="mt-2 text-xs">Spreadsheet row {importEditing.entry.row}{importEditing.duplicate ? ' ? Existing ' + importEditing.duplicate + '. Use the import preview to approve updates.' : ''}</p>}<p className="mt-1 text-xs text-[#738377]">{importEditing || editingId && !live ? 'Changes remain private drafts.' : editingId ? 'Saving updates this fabric on the public Fabrics page while it is active.' : 'Saving publishes this fabric and its photos to the Fabrics page.'}</p><h3 className="mb-4 mt-6 text-sm font-medium">Basic Information</h3>{record ? <div className="grid gap-4 sm:grid-cols-2">{basic.filter(key => importEditing || !['id', 'categoryId'].includes(key) && (editingId ? key !== 'source' : key !== 'active')).map(field)}</div> : <p role="alert" className="text-sm text-[#99463b]">Unable to load the fabric fields.</p>}</div><div data-invalid={Boolean(fieldErrors.images)} className="rounded-xl data-[invalid=true]:outline data-[invalid=true]:outline-[#99463b]">{fieldError('images')}<FabricImages paths={gallery} selected={selectedImages} shades={importEditing ? shadeUses : []} disabled={busy || !record} onSelect={selectImages} onRemove={editImage} onCover={index => update('images', [gallery[index], ...gallery.filter((_, i) => i !== index)])} onShade={(value, path) => {
       const [index, field] = value.split(':');
       if (field) changeShade(Number(index), field, path);
-    }}>{record && field('images')}</FabricImages><section className="rounded-xl border border-[#DFE4DA] bg-white p-5">
+    }}>{importEditing && record && field('images')}</FabricImages></div>{importEditing && <><section aria-label="Colour shades" data-invalid={Boolean(fieldErrors.colors)} className="rounded-xl border border-[#DFE4DA] bg-white p-5 data-[invalid=true]:border-[#99463b]">
       <h3 className="mb-3 text-sm font-medium">Colour shades</h3>
+      {fieldError('colors')}
       <p className="mb-3 text-xs text-[#738377]">Add actual shade details. Supplier shades require their own SKU. Use approved image paths or assign uploaded swatches and textures from Fabric Images.</p>
       {record && shades.map((shade, index) => <div key={index} className="mb-3 rounded-lg border border-[#DFE4DA] p-3">
         <div className="mb-2 flex justify-between"><span className="text-sm font-medium">Shade {index + 1}</span><button type="button" className="text-xs text-[#99463b] underline" onClick={() => { if (window.confirm('Remove this shade?')) update('colors', shades.filter((_, i) => i !== index)); }}>Remove shade</button></div>
-        <div className="grid gap-3 sm:grid-cols-2">{['id','name','colorCode','family','variantSku','hexPreview','swatchImage'].map(key => <label key={key} className="text-xs font-medium">{title(key)}<input className={control} value={String(shade[key] ?? '')} onChange={e => changeShade(index, key, e.target.value || undefined)}/></label>)}
-        <label className="text-xs font-medium">Availability<select className={control} value={String(shade.available ?? 'unknown')} onChange={e => changeShade(index, 'available', e.target.value === 'unknown' ? null : e.target.value === 'true')}><option value="unknown">Unknown</option><option value="true">Available</option><option value="false">Unavailable</option></select></label></div>
+        <div className="grid gap-3 sm:grid-cols-2">{['id','name','colorCode','family','variantSku','hexPreview','swatchImage'].map(key => {
+          const path = 'colors.' + index + '.' + key;
+          const required = ['name', 'colorCode', 'family'].includes(key) || key === 'variantSku' && record.source === 'supplier';
+          return <label key={key} data-invalid={Boolean(fieldErrors[path])} className="text-xs font-medium">
+            {key === 'id' ? 'Shade ID' : title(key)}{required ? ' *' : ''}
+            <input aria-invalid={Boolean(fieldErrors[path])} className={control + ' aria-invalid:border-[#99463b]'} value={String(shade[key] ?? '')}
+              placeholder={key === 'id' ? 'Generated if empty' : undefined} onChange={e => changeShade(index, key, e.target.value || undefined)}/>
+            {fieldError(path)}
+          </label>;
+        })}
+        <label data-invalid={Boolean(fieldErrors['colors.' + index + '.available'])} className="text-xs font-medium">Availability<select aria-invalid={Boolean(fieldErrors['colors.' + index + '.available'])} className={control + ' aria-invalid:border-[#99463b]'} value={String(shade.available ?? 'unknown')} onChange={e => changeShade(index, 'available', e.target.value === 'unknown' ? null : e.target.value === 'true')}><option value="unknown">Unknown</option><option value="true">Available</option><option value="false">Unavailable</option></select>{fieldError('colors.' + index + '.available')}</label></div>
       </div>)}
       <button type="button" className={secondary} disabled={!record} onClick={() => update('colors', [...shades, { id: '', name: '', colorCode: '', family: '', available: null }])}><Plus size={16}/>Add shade</button>
     </section>
@@ -300,7 +396,7 @@ export default function FabricCatalogue() {
       <h4 className="mb-2 mt-5 text-sm font-medium">Custom properties</h4><p className="mb-3 text-xs text-[#738377]">Create your own property name and value without editing code.</p>
       {custom.map((entry, index) => <div key={index} className="mb-2 grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]"><label className="text-xs">Property name<input required className={control} value={String(entry.label ?? '')} onChange={e => changeCustom(index, 'label', e.target.value)}/></label><label className="text-xs">Value<input required className={control} value={String(entry.value ?? '')} onChange={e => changeCustom(index, 'value', e.target.value)}/></label><button type="button" className={secondary} onClick={() => update('customProperties', custom.filter((_, i) => i !== index))}>Remove</button></div>)}
       <button type="button" className={`${secondary} mt-2`} onClick={() => update('customProperties', [...custom, { label: '', value: '' }])}><Plus size={16}/>Add custom property</button></>}
-    </section><details className="rounded-xl border border-[#DFE4DA] bg-white p-5"><summary className="cursor-pointer text-sm font-medium">Advanced JSON Configuration</summary><label className="mt-4 block text-xs font-medium">Full configuration<textarea value={json} onChange={e => setJson(e.target.value)} spellCheck={false} className={`${control} min-h-96 font-mono`} aria-invalid={!record}/></label><p className="mt-2 text-xs text-[#738377]">Edit nested shades, pattern repeat and all other configuration here. Structured changes preserve the rest of this object.</p></details><div className="flex flex-wrap gap-2"><button type="submit" className={primary} disabled={busy || !record}>{busy ? 'Saving…' : importEditing && (!importEditing.single || importEditing.duplicate) ? 'Apply edits' : 'Save draft'}</button><button type="button" className={secondary} disabled={busy} onClick={closeEditor}>Cancel</button></div></fieldset><aside aria-label="Fabric Preview" className="min-w-0 overflow-hidden rounded-xl border border-[#DFE4DA] bg-white"><Picture record={record || {}} preview={selectedImages[gallery[0]]?.preview}/><div className="p-4"><h2 className="break-words font-medium">{typeof record?.name === 'string' && record.name || 'Fabric preview'}</h2><p className="mt-1 break-words text-sm text-[#738377]">{typeof record?.category === 'string' ? record.category : ''}</p><p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#738377]">{typeof record?.description === 'string' ? record.description : ''}</p></div></aside></form></> : <><div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{([['Total Fabrics', list?.items.length, Layers3], ['Draft Fabrics', draftCount, FileEdit], ['Published Fabrics', list?.publishedCount, BookOpen]] as const).map(([label,count,Icon]) => <div key={label} className="flex items-center justify-between gap-2 rounded-xl border border-[#DFE4DA] bg-white p-4"><div><p className="text-xs text-[#738377] sm:text-sm">{label}</p><p className="mt-2 text-2xl font-medium">{loading ? <StatSkeleton/> : count ?? '—'}</p></div><Icon size={20} className="text-[#738377]"/></div>)}</div><div className="flex flex-wrap gap-3 rounded-xl border border-[#DFE4DA] bg-white p-4"><label className="relative min-w-0 flex-1 basis-full sm:basis-64"><span className="sr-only">Search fabrics</span><Search size={16} className="absolute left-3 top-3.5 text-[#738377]"/><input className={`${control} !mt-0 pl-10`} value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Search fabrics"/></label><label><span className="sr-only">Filter category</span><select className={`${control} !mt-0`} value={category} onChange={e => { setCategory(e.target.value); setPage(1); }}><option value="all">All categories</option>{categories.map(c => <option key={c} value={c}>{c}</option>)}</select></label><label><span className="sr-only">Filter status</span><select className={`${control} !mt-0`} value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}><option value="all">All statuses</option><option value="draft">Draft</option><option value="published">Published</option></select></label></div>{loading ? <CardsSkeleton label="Loading fabrics"/> : !visible.length ? <p className="rounded-xl border border-[#DFE4DA] bg-white p-8 text-center text-sm text-[#738377]">{list ? 'No fabrics found.' : 'Fabrics unavailable.'}</p> : <>
+    </section></>}<div className="flex flex-wrap gap-2"><button type="submit" className={primary} disabled={busy || !record}>{busy ? 'Saving…' : importEditing && (!importEditing.single || importEditing.duplicate) ? 'Apply edits' : importEditing ? 'Save draft' : 'Save'}</button>{importEditing && <button type="button" className={secondary} disabled={busy} onClick={closeEditor}>Cancel</button>}</div></fieldset><aside aria-label="Fabric Preview" className="min-w-0 overflow-hidden rounded-xl border border-[#DFE4DA] bg-white"><Picture record={record || {}} preview={selectedImages[fabricCover(record || {}) || '']?.preview}/><div className="p-4"><h2 className="break-words font-medium">{typeof record?.name === 'string' && record.name || 'Fabric preview'}</h2><p className="mt-1 break-words text-sm text-[#738377]">{typeof record?.category === 'string' ? record.category : ''}</p><p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#738377]">{typeof record?.description === 'string' ? record.description : ''}</p></div></aside></form></> : <><div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{([['Total Fabrics', list?.items.length, Layers3], ['Draft Fabrics', draftCount, FileEdit], ['Published Fabrics', list?.publishedCount, BookOpen]] as const).map(([label,count,Icon]) => <div key={label} className="flex items-center justify-between gap-2 rounded-xl border border-[#DFE4DA] bg-white p-4"><div><p className="text-xs text-[#738377] sm:text-sm">{label}</p><p className="mt-2 text-2xl font-medium">{loading ? <StatSkeleton/> : count ?? '—'}</p></div><Icon size={20} className="text-[#738377]"/></div>)}</div><div className="flex flex-wrap gap-3 rounded-xl border border-[#DFE4DA] bg-white p-4"><label className="relative min-w-0 flex-1 basis-full sm:basis-64"><span className="sr-only">Search fabrics</span><Search size={16} className="absolute left-3 top-3.5 text-[#738377]"/><input className={`${control} !mt-0 pl-10`} value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Search fabrics"/></label><label><span className="sr-only">Filter category</span><select className={`${control} !mt-0`} value={category} onChange={e => { setCategory(e.target.value); setPage(1); }}><option value="all">All categories</option>{categories.map(c => <option key={c} value={c}>{c}</option>)}</select></label><label><span className="sr-only">Filter status</span><select className={`${control} !mt-0`} value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}><option value="all">All statuses</option><option value="draft">Draft</option><option value="published">Published</option></select></label></div>{loading ? <CardsSkeleton label="Loading fabrics"/> : !visible.length ? <p className="rounded-xl border border-[#DFE4DA] bg-white p-8 text-center text-sm text-[#738377]">{list ? 'No fabrics found.' : 'Fabrics unavailable.'}</p> : <>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
         {pageItems.map(item => (
           <article key={item.id} className="flex min-w-0 flex-col rounded-xl border border-[#DFE4DA] bg-white">
@@ -308,7 +404,8 @@ export default function FabricCatalogue() {
             <div className="flex flex-1 flex-col p-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <h2 className="truncate font-medium" title={item.name}>{item.name}</h2>
+                  <h2 className="m-0 truncate font-medium" title={item.name}>{item.name}</h2>
+                  <CurtainDisplayId value={item.displayId}/>
                   <p className="mt-1 truncate text-xs text-[#738377]" title={item.record.category}>{item.record.category || 'Unclassified'}</p>
                 </div>
                 <span className="shrink-0 rounded-md bg-[#E8F0E3] px-2 py-1 text-xs capitalize">{item.status}</span>
@@ -321,7 +418,7 @@ export default function FabricCatalogue() {
                   <div className="absolute right-0 z-10 w-44 rounded-lg border border-[#DFE4DA] bg-white p-1 shadow-lg">
                     <button type="button" className="min-h-11 w-full whitespace-nowrap px-3 text-left text-sm" disabled={busy || refreshing} onClick={() => void open(item)}>Edit Fabric</button>
                     <button type="button" className="min-h-11 w-full px-3 text-left text-sm" disabled={busy || refreshing} onClick={() => void openPreview(item)}>Preview</button>
-                    {item.revision > 0 && <button type="button" disabled={busy || refreshing} className="min-h-11 w-full px-3 text-left text-sm text-[#99463b]" onClick={() => void remove(item)}>Delete draft</button>}
+                    {item.revision > 0 && item.status === 'draft' && <button type="button" disabled={busy || refreshing} className="min-h-11 w-full px-3 text-left text-sm text-[#99463b]" onClick={() => void remove(item)}>Delete draft</button>}
                   </div>
                 </details>
               </div>
@@ -330,5 +427,7 @@ export default function FabricCatalogue() {
         ))}
       </div>
       <AdminPagination page={activePage} pages={pages} onChange={setPage}/></>}</>}
-  {preview && <PreviewDialog record={preview} close={() => setPreview(null)}/>}</div>;
+  {saved && <DesignSaveConfirmation item={saved.item} message={saved.message} titleText="Fabric saved" savedDesigns={false}
+    close={() => setSaved(null)} viewCatalogue={() => { setSaved(null); setEditing(false); }}/>}
+  {preview && <PreviewDialog {...preview} close={() => setPreview(null)}/>}</div>;
 }

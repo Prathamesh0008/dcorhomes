@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, ChevronDown } from 'lucide-react';
 import Container from '@/components/ui/Container';
@@ -26,9 +26,10 @@ function SelectionArea({id,number,title,selected,open,onToggle,children}:{id:Ste
 }
 
 export default function ManualCurtainStudio(){
- const records=useFabricRecords(),state=useVisualizerConfiguration(records);
- const {design,initialized,restoreError,originalContact,legacy}=state;
+ const state=useVisualizerConfiguration(useFabricRecords());
+ const {design,initialized,restoreError,originalContact,legacy,records,handoffLayer}=state;
  const [step,setStep]=useState<Step|null>('room'),[renderState,setRenderState]=useState({key:'',ready:false});
+ useEffect(()=>{if(handoffLayer)setStep(handoffLayer);},[handoffLayer]);
  const room=scenes.find(scene=>scene.id===design.sceneId)!;
  const key=designPreviewKey(design,Boolean(room.photo)),ready=renderState.key===key&&renderState.ready&&!restoreError;
  const readiness=useCallback((value:boolean)=>setRenderState({key,ready:value}),[key]);
@@ -60,7 +61,7 @@ export default function ManualCurtainStudio(){
      <SelectionArea id="room" number="01" title="Where shall we begin?" selected={room.name} open={step==='room'} onToggle={()=>toggle('room')}><RoomChoices value={design.sceneId} onChange={state.selectRoom} onNext={()=>setStep('sheer')}/></SelectionArea>
      <SelectionArea id="sheer" number="02" title="Let the light in." selected={selection('sheer')} open={step==='sheer'} onToggle={()=>toggle('sheer')}><LayerChoices layer="sheer" value={design.sheer} records={records} mainShade={mainShade} sheerColorMode={design.sheerColorMode} onChange={(value,mode)=>state.selectLayer('sheer',value,mode)} onNext={()=>setStep('main')}/></SelectionArea>
      <SelectionArea id="main" number="03" title="Add the finishing touch." selected={selection('main')} open={step==='main'} onToggle={()=>toggle('main')}><LayerChoices layer="main" value={design.main} records={records} onChange={value=>state.selectLayer('main',value)}/></SelectionArea>
-     <DesignReview design={design} records={records} ready={ready} blocked={Boolean(restoreError)} originalContact={originalContact}/>
+     <DesignReview design={design} records={records} ready={ready} blocked={Boolean(restoreError)} originalContact={originalContact} published={state.published}/>
     </>:<div className="py-6 text-[13px] text-muted" role="status">Opening your fabric collection...</div>}
    </aside>
   </Container>

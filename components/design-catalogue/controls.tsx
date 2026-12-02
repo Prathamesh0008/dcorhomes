@@ -26,3 +26,7 @@ export function DesignImage({ src, alt, className }: { src: string; alt: string;
     event.currentTarget.hidden = true;
   }}/>;
 }
+
+export function CurtainDisplayId({ value }: { value?: string }) {
+  return value ? <p className="mb-0 mt-1 text-xs font-normal tabular-nums text-[#516458]">{value}</p> : null;
+}

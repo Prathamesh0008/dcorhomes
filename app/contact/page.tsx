@@ -1,8 +1,10 @@
 "use client";
 import { useShowroomWhatsApp, useFabricRecords } from "@/components/curtains/FabricCatalogueProvider";
 import { useSearchParams } from 'next/navigation';
-import { designEnquiryDetails, recoverEnquiryDesign } from '@/lib/manual-visualizer/enquiry';
-import type { VisualizerDesign } from '@/lib/manual-visualizer/model';
+import { designEnquiryDetails, readEnquiryDesign } from '@/lib/manual-visualizer/enquiry';
+import { validateDesign, type VisualizerDesign } from '@/lib/manual-visualizer/model';
+import { publishedFabricIds } from '@/lib/manual-visualizer/published-material';
+import { loadStudioRecords } from '@/lib/manual-visualizer/studio-records-client';
 import { enquiryAttempt, enquiryReceipt, type EnquiryAttempt } from '@/lib/enquiry-submission';
 import { whatsappHref } from "@/lib/curtains/enquiry";
 import OfficeDetails from "@/components/editorial/OfficeDetails";
@@ -22,7 +24,8 @@ export default function ContactPage() {
 function ContactContent() {
     const records = useFabricRecords(), search = useSearchParams(), query = search.toString();
     const [design, setDesign] = useState<VisualizerDesign | null>(null), [designWarning, setDesignWarning] = useState('');
-    const selectedDesign = design ? designEnquiryDetails(design, records) : null;
+    const [designRecords, setDesignRecords] = useState(records);
+    const selectedDesign = design ? designEnquiryDetails(design, designRecords) : null;
     const whatsappNumber = useShowroomWhatsApp();
     const [form, setForm] = useState({
         name: "",
@@ -37,14 +40,25 @@ function ContactContent() {
     const [extra, setExtra] = useState({ city: '', method: 'Email', measurements: '', website: '', consent: false });
     const submitLock = useRef(false), submission = useRef<EnquiryAttempt | null>(null);
     useEffect(() => {
-        const q = new URLSearchParams(query); let recovered: VisualizerDesign | null = null, warning = '';
-        try { recovered = recoverEnquiryDesign(q, records); } catch { warning = 'Your selected design could not be recovered. Reopen it in Design Studio in this browser, or send a general enquiry below.'; }
-        if (q.has('designUnavailable') || q.has('designId')) warning ||= 'This design is unavailable here. Reopen it in Design Studio, or send a general enquiry below.';
-        setDesign(recovered); setDesignWarning(warning);
-        const details = recovered ? designEnquiryDetails(recovered, records) : null;
-        setForm(f => ({ ...f, message: '', enquiryType: recovered ? 'Design Enquiry' : q.has('measurements') ? 'Measurement Assistance' : q.has('interest') && !warning ? 'Curtain Fabric Enquiry' : 'General Enquiry', interest: recovered || warning ? '' : products.find(p => p.id === q.get('interest'))?.name || q.get('interest')?.slice(0, 100) || '', room: details?.rows[0].value || q.get('room')?.slice(0, 60) || 'Living room' }));
-        setExtra(e => ({ ...e, measurements: q.get('measurements')?.slice(0, 1500) || '' }));
-        submission.current = null;
+        const q = new URLSearchParams(query), controller = new AbortController();
+        async function restore() {
+            let recovered: VisualizerDesign | null = null, warning = '', available = records;
+            try {
+                const raw = readEnquiryDesign(q);
+                const ids = publishedFabricIds(raw);
+                if (ids.length) available = await loadStudioRecords(records, ids, controller.signal);
+                if (raw !== null) recovered = validateDesign(raw, available);
+            } catch { warning = 'Your selected design could not be recovered. Reopen it in Design Studio in this browser, or send a general enquiry below.'; }
+            if (controller.signal.aborted) return;
+            if (q.has('designUnavailable') || q.has('designId')) warning ||= 'This design is unavailable here. Reopen it in Design Studio, or send a general enquiry below.';
+            setDesignRecords(available); setDesign(recovered); setDesignWarning(warning);
+            const details = recovered ? designEnquiryDetails(recovered, available) : null;
+            setForm(f => ({ ...f, message: '', enquiryType: recovered ? 'Design Enquiry' : q.has('measurements') ? 'Measurement Assistance' : q.has('interest') && !warning ? 'Curtain Fabric Enquiry' : 'General Enquiry', interest: recovered || warning ? '' : products.find(p => p.id === q.get('interest'))?.name || q.get('interest')?.slice(0, 100) || '', room: details?.rows[0].value || q.get('room')?.slice(0, 60) || 'Living room' }));
+            setExtra(e => ({ ...e, measurements: q.get('measurements')?.slice(0, 1500) || '' }));
+            submission.current = null;
+        }
+        void restore();
+        return () => controller.abort();
     }, [query, records]);
     const [busy, setBusy] = useState(false), [status, setStatus] = useState<"idle" | "success" | "error">("idle"), [message, setMessage] = useState("");
     const summary = `Dcorhome consultation request\nName: ${form.name}\nEmail: ${form.email}\nPhone: ${form.phone || "Not given"}\n${selectedDesign ? selectedDesign.rows.map(row => row.label + ': ' + row.value).join('\n') + '\n' + selectedDesign.disclaimer : 'Room: ' + form.room + '\nInterest: ' + form.interest}\nNotes: ${form.message || "None"}\nCity: ${extra.city}\nContact method: ${extra.method}\nMeasurements: ${extra.measurements}`;

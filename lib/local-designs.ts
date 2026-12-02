@@ -1,5 +1,5 @@
 import type { DesignSelection } from "./design-options";
-export type LocalDesign = { id: string; created: number; selection: DesignSelection; original?: Blob; result?: Blob; status: "direction" | "generated" | "manual"; visualizer?: import('./manual-visualizer/model').VisualizerDesign };
+export type LocalDesign = { id: string; created: number; selection: DesignSelection; name?: string; displayId?: string; original?: Blob; result?: Blob; status: "direction" | "generated" | "manual"; visualizer?: import('./manual-visualizer/model').VisualizerDesign };
 const manualKey = 'dcorhome-saved-manual-designs-v1';
 function manualDesigns(): LocalDesign[] {
  const parsed: unknown = JSON.parse(localStorage.getItem(manualKey) || '[]');
@@ -16,8 +16,8 @@ export async function saveLocalDesign(design:LocalDesign){
  if(design.visualizer){
   const records=manualDesigns();
   if(records.length>=50&&!records.some(item=>item.id===design.id))throw Error('You can keep up to 50 manual designs in this browser.');
-  const {id,created,selection,visualizer}=design;
-  const value=JSON.stringify({id,created,selection,visualizer,status:'manual'});
+  const {id,created,selection,visualizer,name,displayId}=design;
+  const value=JSON.stringify({id,created,selection,visualizer,name,displayId,status:'manual'});
   if(value.length>30000||/data:image/i.test(value))throw Error('Store photographs in browser image storage, not design configuration.');
   try{localStorage.setItem(manualKey,JSON.stringify([...records.filter(item=>item.id!==id),JSON.parse(value)]));}catch{throw Error('Could not save. Browser storage may be disabled or full.');}
   return;

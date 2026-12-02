@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { business } from "@/lib/business";
 import { fabricRecords } from "@/lib/server/fabric-records";
+import { findPublishedFabric } from "@/lib/server/published-fabrics";
+import { studioRecordsForDesign } from "@/lib/server/studio-fabrics";
 import { fabricEnquiry } from "@/lib/curtains/enquiry";
 import { siteUrl } from "@/lib/seo";
 import { failure, HttpError, jsonInput, privateHeaders } from "@/lib/server/http";
@@ -40,8 +42,13 @@ export async function POST(request: NextRequest) {
         if(designId) throw new HttpError(400, 'Earlier cloud designs must be exported first. Include your design configuration or contact sales@dcorhome.com.');
         let designSelection: VisualizerDesign | undefined;
         const records = await fabricRecords();
+        let designRecords = records;
         if(input.visualizer){
-            try { designSelection = validateDesign(typeof input.visualizer==='string'?JSON.parse(input.visualizer):input.visualizer,records); }
+            try {
+                const inputDesign: unknown = typeof input.visualizer==='string'?JSON.parse(input.visualizer):input.visualizer;
+                designRecords = await studioRecordsForDesign(inputDesign, records);
+                designSelection = validateDesign(inputDesign, designRecords);
+            }
             catch { throw new HttpError(400,'The design configuration could not be verified. Reopen your design and try again.'); }
         }
         const requestKey = enquiryRequestKey(request.headers.get('idempotency-key'));
@@ -49,9 +56,10 @@ export async function POST(request: NextRequest) {
         const variantId = text("variantId", 100);
         const quantity = text("quantityMetres", 30);
         let selectedFabric: Record<string, unknown> | undefined;
-        if (fabricId) {
-            const fabric = records.find((f) => f.id === fabricId);
-            const variant = fabric?.colors.find((v) => v.id === variantId && v.active !== false);
+        if (fabricId || variantId || requestPurpose) {
+            if (!fabricId || !variantId) throw new HttpError(400, "Choose a fabric and shade.");
+            const fabric = records.find((f) => f.id === fabricId) ?? await findPublishedFabric(fabricId);
+            const variant = fabric?.colors.find((v) => v.id === variantId && v.active !== false && v.available !== false);
             if (!fabric || !variant) {
                 throw new HttpError(400, "The selected fabric or shade is no longer available.");
             }
@@ -79,7 +87,7 @@ export async function POST(request: NextRequest) {
             };
         }
         const enquiry: EnquiryData = {
-            designDetails: designSelection ? designEnquiryDetails(designSelection, records) : undefined,
+            designDetails: designSelection ? designEnquiryDetails(designSelection, designRecords) : undefined,
             selectedFabric,
             requestPurpose,
             name,

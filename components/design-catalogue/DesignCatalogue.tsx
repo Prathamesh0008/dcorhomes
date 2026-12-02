@@ -5,11 +5,12 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { Download, ImageIcon, Plus, Search } from 'lucide-react';
 import {
-  catalogueChanged, catalogueImage, catalogueMutation, catalogueRequest, CatalogueRequestError, matchesDesign, type CatalogueDesign,
+  catalogueChanged, catalogueImage, catalogueMutation, catalogueRequest, CatalogueRequestError, matchesDesign, notifyCurtainCatalogueChanged, type CatalogueDesign,
 } from '@/lib/design-catalogue';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import DesignEditor, { type DesignEditorOptions, type DraftSource } from './DesignEditor';
-import { control, DesignImage, dialogClass, primary, secondary, useCatalogueDialog } from './controls';
+import { control, CurtainDisplayId, DesignImage, dialogClass, primary, secondary, useCatalogueDialog } from './controls';
+import DesignSaveConfirmation from './DesignSaveConfirmation';
 
 const DesignExportModal = dynamic(() => import('./DesignExportModal'));
 
@@ -19,6 +20,7 @@ function DesignPreview({ item, close }: { item: CatalogueDesign; close: () => vo
   return <dialog ref={ref} className={dialogClass} aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}>
     <div className="p-5">
       <h3 id={title} className="break-words text-lg font-medium">{item.name}</h3>
+      <CurtainDisplayId value={item.displayId}/>
       <p className="mt-1 text-sm text-[#516458]">{item.room} · {item.preview === 'reference' ? 'Room reference' : 'Room visualization'}</p>
       <div className="relative mt-4 grid aspect-[4/3] place-items-center overflow-hidden rounded-lg bg-[#F5F6F2]">
         <span className="text-sm text-[#516458]">Room preview unavailable</span>
@@ -53,6 +55,7 @@ export default function DesignCatalogue({ records, drafts }: { records: FabricRe
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<DesignEditorOptions | null>(null);
   const [preview, setPreview] = useState<CatalogueDesign | null>(null);
+  const [saved, setSaved] = useState<CatalogueDesign | null>(null);
   const [exportIds, setExportIds] = useState<string[] | null>(null);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -112,6 +115,7 @@ export default function DesignCatalogue({ records, drafts }: { records: FabricRe
     setMutationError('');
     try {
       await catalogueMutation('DELETE', { revision: item.revision }, '/' + item.id);
+      notifyCurtainCatalogueChanged();
       setEntries(previous => previous.filter(entry => entry.id !== item.id));
       setSelected(previous => {
         const next = new Set(previous);
@@ -177,6 +181,7 @@ export default function DesignCatalogue({ records, drafts }: { records: FabricRe
               }}/>
               <span className="min-w-0 break-words">{item.name}</span>
             </label>
+            <CurtainDisplayId value={item.displayId}/>
             <p className="mt-1 text-xs text-[#516458]">{item.room} · {new Date(item.createdAt).toLocaleDateString('en-IN')}</p>
             {item.description && <p className="mt-2 line-clamp-2 break-words text-sm">{item.description}</p>}
             <div className="mt-3 flex flex-wrap gap-x-4 text-sm">
@@ -190,11 +195,13 @@ export default function DesignCatalogue({ records, drafts }: { records: FabricRe
         </article>)}
       </div>
     </>}
-    {editor && <DesignEditor options={editor} records={records} drafts={drafts} close={() => setEditor(null)} onSaved={(_item, status) => {
+    {editor && <DesignEditor options={editor} records={records} drafts={drafts} close={() => setEditor(null)} onSaved={(item, status) => {
       setEditor(null);
       setQuery('');
       setMessage(status);
+      setSaved(item);
     }}/>}
+    {saved && <DesignSaveConfirmation item={{ ...saved, image: catalogueImage(saved.id, true) }} close={() => setSaved(null)}/>}
     {preview && <DesignPreview item={preview} close={() => setPreview(null)}/>}
     {exportIds && <DesignExportModal entries={entries} initial={exportIds} records={records} drafts={drafts} loading={loading} loadError={loadError} reload={() => void reload()} close={() => setExportIds(null)}/>}
   </section>;

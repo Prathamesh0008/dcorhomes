@@ -11,6 +11,9 @@ require('./auth-loader.cjs');
 
 const base = 'http://localhost:3357';
 const catalogue = '/api/design-catalogue';
+const publishedCatalogue = catalogue + '/published';
+const draftApi = '/api/admin/drafts';
+const displayIdPattern = /^DCR-CT-\d{4,}$/;
 const database = 'dcorhome_design_catalogue_test';
 const output = path.resolve('.test-data/design-catalogue');
 const password = randomBytes(24).toString('base64url');
@@ -115,6 +118,11 @@ async function run() {
   const { hashPassword } = await import('better-auth/crypto');
   client = await new MongoClient(uri).connect();
   const db = client.db(database);
+  const legacyId = 'legacy-curtain-fixture';
+  const legacyPayload = require('../lib/manual-visualizer/model.ts').defaultDesign;
+  const drafts = db.collection('admin_content_drafts');
+  await drafts.insertOne({ _id: 'design:' + legacyId, kind: 'design', id: legacyId, name: 'Earlier private design', payload: legacyPayload,
+    revision: 1, updatedAt: new Date(), updatedBy: 'legacy-administrator' });
   for (const [username, secret] of [['catalogue-owner', password], ['catalogue-other', secondPassword]]) {
     const id = new ObjectId();
     const at = new Date();
@@ -186,6 +194,18 @@ async function run() {
     await delay(350);
   };
   const openDialog = text => until(`(${top})?.querySelector("h2")?.textContent === ${JSON.stringify(text)}`, text);
+  const acknowledgeSave = async ({ savedDesigns = true } = {}) => {
+    await openDialog('Design saved');
+    const contents = await evaluate(`(${top}).innerText`);
+    assert.match(contents, /DCR-CT-\d{4,}/);
+    if (savedDesigns) {
+      assert.match(contents, /Your curtain design has been saved successfully\./);
+      assert.equal(await evaluate(`(${top}).querySelector('a')?.getAttribute('href')`), '/designs');
+    }
+    await until(`(${top})?.querySelector("img")?.naturalWidth > 0`, 'confirmed saved image');
+    await button('Done', top);
+    return contents.match(/DCR-CT-\d{4,}/)[0];
+  };
   const normal = 'document.querySelector("main") || document';
   const area = 'Array.from(document.querySelectorAll("section")).find(section => section.querySelector("h2")?.textContent === "Design Catalogue")';
   await call('Page.enable');
@@ -207,6 +227,38 @@ async function run() {
   await fill('dialog[open] textarea', 'Warm layers for the reception room.');
   await button('Save Design', top);
   await until('document.body.innerText.includes("Design saved to your catalogue.")', 'save confirmation');
+  const champagneId = await acknowledgeSave();
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.saveCalls = 0;
+    window.fetch = async (input, options) => {
+      if (input !== '/api/design-catalogue' || options?.method !== 'POST') return original(input, options);
+      window.saveCalls++;
+      const response = await original(input, options);
+      await new Promise(resolve => { window.finishSave = resolve; });
+      return response;
+    };
+    const submit = [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Save Design');
+    submit.click();
+    submit.click();
+    window.restoreSaveFetch = () => { window.fetch = original; };
+  })()`);
+  await until('typeof window.finishSave === "function"', 'single database save response held');
+  assert.equal(await evaluate('window.saveCalls'), 1);
+  assert.equal(await evaluate('document.querySelector("dialog[open]") === null'), true);
+  await evaluate('window.finishSave(); window.restoreSaveFetch()');
+  assert.equal(await acknowledgeSave(), champagneId);
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = (input, options) => {
+      if (input !== '/api/design-catalogue' || options?.method !== 'POST') return original(input, options);
+      window.fetch = original;
+      return Promise.resolve(Response.json({error: 'Fixture save failed. Please try again.'}, {status: 503}));
+    };
+  })()`);
+  await button('Save Design', normal);
+  await until('document.querySelector("[role=alert]")?.textContent.includes("Fixture save failed.")', 'failed save feedback');
+  assert.equal(await evaluate('document.querySelector("dialog[open]") === null'), true);
   await button('Save on this device', normal);
   await until('document.body.innerText.includes("Your design is saved on this device.")', 'device-saved design');
 
@@ -215,6 +267,7 @@ async function run() {
   const other = await login('catalogue-other', secondPassword);
   const [item] = await (await api(catalogue, { cookie: owner })).json();
   assert.equal(item.name, 'Champagne Study');
+  assert.equal(item.displayId, champagneId);
   assert.equal(item.description, 'Warm layers for the reception room.');
   assert.ok(item.fabrics.some(fabric => fabric.image && fabric.shade && fabric.pattern));
   assert.equal(item.details.find(detail => detail.label === 'Measurements')?.value, 'Track 180 cm · Drop 240 cm');
@@ -239,6 +292,45 @@ async function run() {
     method: 'POST', cookie: owner, body: { kind: 'design', id: 'catalogue-draft-fixture', name: 'Daylight Study', payload: draft, revision: 0 },
   });
   assert.equal(createdDraft.status, 200);
+  const privateDraft = await createdDraft.json();
+  assert.match(privateDraft.displayId, displayIdPattern);
+  assert.notEqual(privateDraft.displayId, champagneId);
+  const legacy = await drafts.findOne({ _id: 'design:' + legacyId });
+  assert.match(legacy.displayId, displayIdPattern);
+  assert.equal(legacy.revision, 1);
+  assert.deepEqual(legacy.payload, legacyPayload);
+  assert.notEqual(legacy.displayId, privateDraft.displayId);
+  assert.deepEqual(await (await api(publishedCatalogue)).json(), []);
+  assert.equal((await api(publishedCatalogue + '?id=' + privateDraft.displayId)).status, 404);
+  assert.equal((await api(publishedCatalogue + '?id=' + privateDraft.displayId + '&image=thumbnail')).status, 404);
+  assert.equal((await api(draftApi + '?kind=design&showcase=1')).status, 401);
+  const ownerShowcase = await (await api(draftApi + '?kind=design&showcase=1', { cookie: owner })).json();
+  assert.ok(ownerShowcase.some(entry => entry.displayId === champagneId && entry.personal && !entry.published));
+  const otherShowcase = await (await api(draftApi + '?kind=design&showcase=1', { cookie: other })).json();
+  assert.equal(otherShowcase.some(entry => entry.displayId === champagneId), false);
+
+  stage = 'concurrent display allocation, visibility, and persistent updates';
+  const testImage = (await sharp({ create: { width: 100, height: 80, channels: 3, background: '#d4c6b4' } }).jpeg().toBuffer()).toString('base64');
+  const fixture = { kind: 'design', id: 'published-api-fixture', name: 'Api Atelier', payload: draft, revision: 0, published: true, image: testImage };
+  const concurrent = [
+    api(draftApi + '?kind=design', { method: 'POST', cookie: owner, body: fixture }),
+    api(draftApi + '?kind=design', { method: 'POST', cookie: other, body: { ...fixture, id: 'another-api-fixture', name: 'Private Parallel', published: false } }),
+  ];
+  const created = await Promise.all(concurrent);
+  assert.deepEqual(created.map(response => response.status), [200, 200]);
+  const [publishedApi, parallelPrivate] = await Promise.all(created.map(response => response.json()));
+  assert.equal(new Set([champagneId, privateDraft.displayId, legacy.displayId, publishedApi.displayId, parallelPrivate.displayId]).size, 5);
+  assert.ok([publishedApi.displayId, parallelPrivate.displayId].every(id => displayIdPattern.test(id)));
+  const updated = await api(draftApi + '?kind=design', { method: 'POST', cookie: other, body: { ...fixture, name: 'Updated Api Atelier', revision: 1 } });
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).displayId, publishedApi.displayId);
+  assert.equal((await api(draftApi + '?kind=design', { method: 'POST', cookie: owner, body: fixture })).status, 409);
+  const publicItems = await (await api(publishedCatalogue)).json();
+  assert.deepEqual(publicItems.map(({ name, displayId }) => [name, displayId]), [['Updated Api Atelier', publishedApi.displayId]]);
+  assert.deepEqual((await (await api(publishedCatalogue + '?id=' + publishedApi.displayId)).json()).design, draft);
+  assert.equal((await api(publishedCatalogue + '?id=' + publishedApi.displayId + '&image=full')).headers.get('content-type'), 'image/jpeg');
+  assert.equal((await api(catalogue, { method: 'POST', cookie: owner, body: { publishedId: privateDraft.displayId } })).status, 404);
+  assert.equal((await api(catalogue, { method: 'POST', body: { publishedId: publishedApi.displayId } })).status, 401);
 
   stage = 'empty state, searching, adding from saved designs and mobile layout';
   await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
@@ -253,6 +345,7 @@ async function run() {
   const deviceId = await evaluate('Array.from(document.querySelectorAll("dialog[open] select option")).find(option => option.value.startsWith("local:")).value');
   await fill('dialog[open] select', deviceId);
   await button('Save Design', top);
+  assert.equal(await acknowledgeSave(), champagneId);
   await until(`(${top})?.innerText.includes("already in your catalogue") && (${top}).innerText.includes("1 selected")`, 'deduplication and selection');
   await fill('dialog[open] input[placeholder="Search designs"]', 'nothing matches');
   assert.match(await evaluate(`(${top}).innerText`), /1 selected/);
@@ -263,6 +356,7 @@ async function run() {
   await until('Array.from(document.querySelectorAll("dialog[open] option")).some(option => option.value === "draft:catalogue-draft-fixture")', 'existing administrator draft');
   await fill('dialog[open] select', 'draft:catalogue-draft-fixture');
   await button('Save Design', top);
+  await acknowledgeSave();
   await until(`(${top})?.innerText.includes("Design saved to your catalogue.") && (${top}).innerText.includes("Daylight Study")`, 'newly saved draft in open export modal');
   assert.match(await evaluate(`(${top}).innerText`), /1 selected/);
   assert.equal(await evaluate(`(${top}).scrollWidth <= (${top}).clientWidth && document.documentElement.scrollWidth <= innerWidth`), true);
@@ -287,6 +381,7 @@ async function run() {
   await fill('dialog[open] input', 'Champagne Atelier');
   await fill('dialog[open] textarea', 'Revised reception room description.');
   await button('Save Design', top);
+  assert.equal(await acknowledgeSave(), champagneId);
   await until(`(${area}).innerText.includes("Champagne Atelier") && (${area}).innerText.includes("Revised reception room description.")`, 'edited design');
   const renamed = card.replace('Champagne Study', 'Champagne Atelier');
   await button('Preview', renamed);
@@ -295,6 +390,7 @@ async function run() {
   await button('Duplicate', renamed);
   await openDialog('Duplicate Design');
   await button('Save Copy', top);
+  assert.notEqual(await acknowledgeSave(), champagneId);
   await until(`(${area}).innerText.includes("Champagne Atelier (copy)")`, 'copied design');
   await button('Export Designs', area);
   await openDialog('Export Designs');
@@ -322,7 +418,73 @@ async function run() {
   assert.match(await evaluate(`(${top}).innerText`), /No designs added to your catalogue yet\./);
   await button('Add Design', top);
   await openDialog('Add Design');
-  console.log('PASS: Studio save, account isolation, persistence after relogin/navigation, device deduplication, admin draft import, modal selection/search, mobile layout, edit/duplicate/remove and A4 PDF downloads for single, selected and all designs.');
+
+  stage = 'admin publish, catalogue synchronization, customer save and refresh';
+  await visit('/admin/designs');
+  await button('Create Draft');
+  await until('Array.from(document.querySelectorAll("h2")).some(node => node.textContent === "Add Design")', 'admin create form');
+  await fill('input[minlength="2"]', 'Browser Atelier');
+  const uploaded = await Promise.all([105, 185].map(async width => {
+    const target = path.join(output, `curtain-${width}.png`);
+    await sharp({ create: { width, height: 70, channels: 3, background: width === 105 ? '#ad3638' : '#365ead' } }).png().toFile(target);
+    return target;
+  }));
+  await call('DOM.enable');
+  const inputDocument = await call('DOM.getDocument');
+  const picker = await call('DOM.querySelector', { nodeId: inputDocument.root.nodeId, selector: 'input[aria-label="Select curtain images"]' });
+  assert.ok(picker.nodeId);
+  await call('DOM.setFileInputFiles', { nodeId: picker.nodeId, files: uploaded });
+  const imageEditor = 'document.querySelector(\'[aria-label="Curtain Images"]\')';
+  await until(imageEditor + '.querySelectorAll("li").length === 2', 'two uploaded curtain images');
+  await button('Set as cover', imageEditor);
+  await button('Save draft');
+  await openDialog('Design saved');
+  assert.match(await evaluate(`(${top}).innerText`), /Curtain design saved successfully!/);
+  assert.equal(await evaluate(`(${top}).querySelector('a')?.getAttribute('href')`), '/admin/fabrics#curtain-designs');
+  await until(`(${top})?.querySelector("img")?.naturalWidth === 185`, 'design confirmation uses the designated cover');
+  const browserId = await acknowledgeSave({ savedDesigns: false });
+  assert.equal((await api(publishedCatalogue + '?id=' + browserId + '&gallery=0')).status, 404);
+  await until(`document.querySelector('input[minlength="2"]').parentElement.textContent.includes(${JSON.stringify(browserId)})`, 'admin form shows permanent ID');
+  await fill('input[minlength="2"]', 'Revised Browser Atelier');
+  await evaluate(`[...document.querySelectorAll('label')].find(label => label.textContent.includes('Publish to the Fabrics catalogue')).querySelector('input').click()`);
+  await button('Save and Publish');
+  assert.equal(await acknowledgeSave({ savedDesigns: false }), browserId);
+  assert.equal(await drafts.countDocuments({ displayId: browserId }), 1);
+  const publishedAsset = await api(publishedCatalogue + '?id=' + browserId + '&gallery=1');
+  assert.equal(publishedAsset.headers.get('content-type'), 'image/png');
+  assert.equal((await sharp(Buffer.from(await publishedAsset.arrayBuffer())).metadata()).width, 105);
+  await visit('/admin/fabrics');
+  const browserCard = `[...document.querySelectorAll('article')].find(card => card.querySelector('h3')?.textContent === 'Revised Browser Atelier')`;
+  await until(`(${browserCard})?.textContent.includes(${JSON.stringify(browserId)})`, 'synchronized admin Fabrics section');
+  assert.ok(await evaluate('document.body.innerText.includes("Earlier private design")'));
+  await visit('/collections');
+  await until(`(${browserCard})?.textContent.includes(${JSON.stringify(browserId)})`, 'synchronized public curtain card');
+  assert.equal(await evaluate('document.body.innerText.includes("Earlier private design")'), false);
+  await button('Preview', browserCard);
+  await until(`(${top})?.textContent.includes(${JSON.stringify(browserId)})`, 'published preview ID');
+  await until(`(${top})?.querySelector('img')?.naturalWidth === 185`, 'published preview primary image');
+  await evaluate(`(${top}).querySelector('[aria-label="Show image 2"]').click()`);
+  await until(`(${top})?.querySelector('img')?.naturalWidth === 105`, 'published preview additional image');
+  await button('Close', top);
+  await button('Save Design', browserCard);
+  assert.equal(await acknowledgeSave(), browserId);
+  await visit('/designs');
+  await until(`(${area})?.innerText.includes("Revised Browser Atelier") && (${area}).innerText.includes(${JSON.stringify(browserId)})`, 'saved design persists after refresh');
+  const savedDesigns = await (await api(catalogue, { cookie: other })).json();
+  assert.equal(savedDesigns.filter(saved => saved.displayId === browserId).length, 1);
+  await call('Network.clearBrowserCookies');
+  await visit('/collections');
+  await until(`(${browserCard})?.innerText.includes(${JSON.stringify(browserId)})`, 'published design remains visible after refresh');
+  assert.equal(await evaluate('document.body.innerText.includes("Private Parallel")'), false);
+  const studioPath = '/studio?curtain=' + browserId;
+  await visit(studioPath);
+  await until('document.querySelector("[data-render-state=ready]")', 'selected published design opens in Studio');
+  await button('Save on this device');
+  await until('document.body.innerText.includes("Your design is saved on this device.")', 'guest device save');
+  await visit('/designs');
+  await until(`document.querySelector('[aria-label="Saved manual curtain designs"]').innerText.includes(${JSON.stringify(browserId)})`, 'guest saved published ID persists');
+  assert.deepEqual(errors, []);
+  console.log('PASS: Studio saves, confirmation timing, duplicate protection, failure feedback, draft privacy, ID backfill and concurrent allocation, admin publishing and edits, Fabrics synchronization, signed-in and guest persistence, and existing design export workflows.');
 }
 
 run().catch(error => {

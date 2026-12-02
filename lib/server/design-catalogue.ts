@@ -3,20 +3,26 @@ import { createHash } from 'node:crypto';
 import { Binary } from 'mongodb';
 import sharp from 'sharp';
 import {
-  catalogueDescriptionLimit, catalogueNameLimit, legacyDesignFields,
-  type CatalogueConfiguration, type CatalogueDesign, type CatalogueFabric,
+  catalogueDescriptionLimit, catalogueImage, catalogueNameLimit, curtainCatalogueImage, legacyDesignFields,
+  type CatalogueConfiguration, type CatalogueDesign, type CatalogueFabric, type CurtainCatalogueDesign, type PublishedCurtainSelection,
 } from '@/lib/design-catalogue';
 import type { DesignSelection } from '@/lib/design-options';
 import { catalogueRecords } from '@/data/catalogue';
 import { scenes } from '@/lib/manual-visualizer/manifest';
 import { resolveLayer, validateDesign } from '@/lib/manual-visualizer/model';
+import { visualizerFabric } from '@/lib/manual-visualizer/library';
+import { draftImageName } from '@/lib/fabric-images';
 import { renderCapability } from '@/lib/manual-visualizer/types';
 import { accountSession } from './account-session';
 import { failure, HttpError } from './http';
 import { logDatabaseFailure } from './database-diagnostics';
 import { mongoDatabase } from './mongodb';
+import { ensureCurtainDisplayIds, newCurtainDisplayId } from './curtain-display-id';
+import type { DraftDocument } from './admin-drafts';
+import { savedFabricImage } from './fabric-draft-images';
+import { studioRecordsForDesign } from './studio-fabrics';
 
-type Document = Omit<CatalogueDesign, 'createdAt'> & CatalogueConfiguration & {
+type Document = Omit<CatalogueDesign, 'createdAt' | 'displayId'> & CatalogueConfiguration & {
   _id: string;
   kind: 'catalogue-design';
   owner: string;
@@ -24,6 +30,8 @@ type Document = Omit<CatalogueDesign, 'createdAt'> & CatalogueConfiguration & {
   updatedAt: Date;
   image: Binary;
   thumbnail: Binary;
+  displayId?: string;
+  sourceDisplayId?: string;
 };
 
 const kind = 'catalogue-design' as const;
@@ -36,7 +44,7 @@ async function records() {
     index = undefined;
     throw error;
   });
-  await index;
+  await Promise.all([index, ensureCurtainDisplayIds()]);
   return collection;
 }
 
@@ -59,9 +67,11 @@ function owned(owner: string, id: unknown) {
   return { ...ownerFilter(owner), _id: `${kind}:${owner}:${id}` };
 }
 
-function view(row: Omit<CatalogueDesign, 'createdAt'> & { createdAt: Date }): CatalogueDesign {
+function view(row: Omit<CatalogueDesign, 'createdAt' | 'displayId'> & Pick<Document, 'createdAt' | 'displayId' | 'sourceDisplayId'>): CatalogueDesign {
   const { id, name, description, createdAt, revision, room, preview, fabrics, details } = row;
-  return { id, name, description, createdAt: createdAt.toISOString(), revision, room, preview, fabrics, details };
+  const displayId = row.sourceDisplayId ?? row.displayId;
+  if (!displayId) throw Error('Curtain display ID is missing.');
+  return { id, displayId, name, description, createdAt: createdAt.toISOString(), revision, room, preview, fabrics, details };
 }
 
 export async function listCatalogue(owner: string) {
@@ -90,9 +100,9 @@ function designText(input: Record<string, unknown>) {
   return { name, description: description.trim() };
 }
 
-function configuration(input: Record<string, unknown>): CatalogueConfiguration {
+function configuration(input: Record<string, unknown>, fabrics = catalogueRecords): CatalogueConfiguration {
   if (input.design !== undefined) {
-    try { return { design: validateDesign(input.design, catalogueRecords) }; }
+    try { return { design: validateDesign(input.design, fabrics) }; }
     catch { throw new HttpError(400, 'This design uses unavailable room or fabric settings. Reopen it in Studio and check the selections.'); }
   }
   if (!input.selection || typeof input.selection !== 'object' || Array.isArray(input.selection)) throw new HttpError(400, 'Choose a saved design.');
@@ -104,7 +114,7 @@ function configuration(input: Record<string, unknown>): CatalogueConfiguration {
   return { selection };
 }
 
-function documentDetails(config: CatalogueConfiguration): Pick<CatalogueDesign, 'room' | 'fabrics' | 'preview' | 'details'> {
+function documentDetails(config: CatalogueConfiguration, records = catalogueRecords): Pick<CatalogueDesign, 'room' | 'fabrics' | 'preview' | 'details'> {
   if (!config.design) {
     const selection = config.selection;
     const record = catalogueRecords.find(fabric => fabric.id === selection.fabric || fabric.id === selection.configuratorFabric);
@@ -130,11 +140,12 @@ function documentDetails(config: CatalogueConfiguration): Pick<CatalogueDesign, 
       fabrics.push({ label, fabric: 'Not included' });
     } else {
       try {
-        const { fabric, shadeName, hex, variant, material } = resolveLayer(layer, catalogueRecords);
+        const { fabric, shadeName, hex, variant, material } = resolveLayer(layer, records);
         fabrics.push({
           label, fabric: fabric.name, shade: shadeName, colour: variant?.hexPreview || hex,
           pattern: fabric.pattern || (material.patternTexture || material.surface === 'patterned' ? material.name : material.library ? 'Plain' : undefined),
-          image: material.patternTexture || variant?.swatchImage || variant?.textureImage || material.texture || fabric.images[0],
+          image: material.patternTexture || variant?.swatchImage || variant?.textureImage ||
+            (material.published ? variant?.mainImage || fabric.images[0] : undefined) || material.texture || fabric.images[0],
         });
       } catch {
         fabrics.push({ label, fabric: scene.photo ? 'Original room curtain' : 'Fabric selection incomplete' });
@@ -165,9 +176,10 @@ function documentDetails(config: CatalogueConfiguration): Pick<CatalogueDesign, 
 }
 
 async function previews(input: unknown) {
-  if (typeof input !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(input)) throw new HttpError(400, 'A room preview is required.');
+  const uploaded = input instanceof Uint8Array;
+  if (!uploaded && (typeof input !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(input))) throw new HttpError(400, 'A room preview is required.');
   try {
-    const source = sharp(Buffer.from(input, 'base64'), { limitInputPixels: 12_000_000, failOn: 'warning' });
+    const source = sharp(uploaded ? Buffer.from(input) : Buffer.from(input as string, 'base64'), { limitInputPixels: uploaded ? 40_000_000 : 12_000_000, failOn: 'warning' });
     const { format } = await source.metadata();
     if (!format || !['jpeg', 'webp', 'png'].includes(format)) throw Error('Unsupported image');
     const image = await source.rotate().resize(1800, 1800, { fit: 'inside', withoutEnlargement: true }).flatten({ background: '#f5f6f2' }).jpeg({ quality: 91 }).toBuffer();
@@ -176,12 +188,104 @@ async function previews(input: unknown) {
   } catch { throw new HttpError(400, 'The room preview could not be read. Please try again.'); }
 }
 
+export async function curtainDraftPreviews(input: unknown) {
+  const { image, thumbnail } = await previews(input);
+  return { image: new Binary(image), thumbnail: new Binary(thumbnail) };
+}
+
+async function curtainDrafts() {
+  return (await mongoDatabase()).collection<DraftDocument>('admin_content_drafts');
+}
+
+function publishedFilter(displayId: string) {
+  if (!/^DCR-CT-\d{4,}$/.test(displayId)) throw new HttpError(404, 'Curtain design not found.');
+  return { kind: 'design', displayId, published: true, image: { $exists: true }, thumbnail: { $exists: true } } as const;
+}
+
+function eligibleCurtain(payload: unknown) {
+  try { validateDesign(payload, catalogueRecords); return true; }
+  catch { return false; }
+}
+
+async function publishedCurtain(displayId: string, projection?: Record<string, number>) {
+  const row = await (await curtainDrafts()).findOne(publishedFilter(displayId), { projection: projection && { ...projection, payload: 1 } });
+  if (!row || !eligibleCurtain(row.payload)) throw new HttpError(404, 'Curtain design not found.');
+  return row;
+}
+
+export async function publicCurtainConfiguration(displayId: string): Promise<PublishedCurtainSelection> {
+  const row = await publishedCurtain(displayId, { payload: 1, name: 1 });
+  return { displayId, name: row.name, design: row.payload as PublishedCurtainSelection['design'] };
+}
+
+export async function curtainDraftImage(displayId: string, thumbnail: boolean, admin = false) {
+  if (!/^DCR-CT-\d{4,}$/.test(displayId)) throw new HttpError(404, 'Curtain design not found.');
+  const field = thumbnail ? 'thumbnail' : 'image';
+  const row = admin
+    ? await (await curtainDrafts()).findOne({ kind: 'design', displayId }, { projection: { [field]: 1 } })
+    : await publishedCurtain(displayId, { [field]: 1 });
+  if (!row?.[field]) throw new HttpError(404, 'Design preview unavailable.');
+  return new Uint8Array(row[field].value());
+}
+
+export async function publicCurtainGalleryImage(displayId: string, index: number) {
+  const row = await publishedCurtain(displayId, { gallery: 1, id: 1 });
+  const name = Number.isSafeInteger(index) && index >= 0 ? draftImageName(row.gallery?.[index]) : undefined;
+  if (!name) throw new HttpError(404, 'Design preview unavailable.');
+  return savedFabricImage(name, 'design:' + row.id);
+}
+
+export async function listCurtainDesigns(adminOwner?: string): Promise<CurtainCatalogueDesign[]> {
+  const admin = Boolean(adminOwner);
+  if (admin) await ensureCurtainDisplayIds();
+  const rows = await (await curtainDrafts()).aggregate<DraftDocument & { hasThumbnail: boolean }>([
+    { $match: { kind: 'design', ...(admin ? {} : { published: true, image: { $exists: true }, thumbnail: { $exists: true } }) } },
+    { $sort: { updatedAt: -1, _id: -1 } },
+    { $project: { id: 1, displayId: 1, name: 1, payload: 1, revision: 1, published: 1, gallery: 1, hasThumbnail: { $ne: [{ $type: '$thumbnail' }, 'missing'] } } },
+  ]).toArray();
+  const designs = rows.flatMap((row): CurtainCatalogueDesign[] => {
+    if (!row.displayId || !admin && !eligibleCurtain(row.payload)) return [];
+    const design = row.payload as NonNullable<CatalogueConfiguration['design']>;
+    const scene = scenes.find(item => item.id === design?.sceneId);
+    const details = scene && design.main && design.sheer ? documentDetails({ design }) : { room: scene?.name || 'Saved room', fabrics: [], details: [] };
+    const fabricId = design?.main?.enabled && design.main.fabricId ? design.main.fabricId : design?.sheer?.enabled ? design.sheer.fabricId : undefined;
+    const category = visualizerFabric(fabricId, catalogueRecords)?.category || design?.inspiration?.style || 'Curtain design';
+    const image = row.hasThumbnail
+      ? curtainCatalogueImage(row.displayId, true, admin, row.revision)
+      : scene?.thumbnail || scene?.base;
+    const images = row.gallery?.length ? admin ? row.gallery : row.gallery.map((_, index) =>
+      '/api/design-catalogue/published?id=' + encodeURIComponent(row.displayId!) + '&gallery=' + index + '&revision=' + row.revision)
+      : row.hasThumbnail ? [curtainCatalogueImage(row.displayId, false, admin, row.revision)] : image ? [image] : [];
+    return [{ id: row.id, displayId: row.displayId, name: row.name, room: details.room, fabrics: details.fabrics, details: details.details,
+      category, image, images, published: row.published === true }];
+  });
+  if (!adminOwner) return designs;
+  const saved = await listCatalogue(adminOwner);
+  const seen = new Set(designs.map(design => design.displayId));
+  for (const item of saved) {
+    if (seen.has(item.displayId)) continue;
+    const category = catalogueRecords.find(record => item.fabrics.some(fabric => fabric.fabric === record.name))?.category || 'Curtain design';
+    designs.push({ ...item, category, image: catalogueImage(item.id, true), images: [catalogueImage(item.id)], personal: true, published: false });
+  }
+  return designs;
+}
+
 export async function addCatalogueDesign(owner: string, input: Record<string, unknown>) {
   const collection = await records();
-  const fields = designText(input);
+  let fields: ReturnType<typeof designText>;
   let content: CatalogueConfiguration & Pick<Document, 'image' | 'thumbnail' | 'room' | 'preview' | 'fabrics' | 'details'>;
   let id: string;
-  if (input.copyId !== undefined) {
+  let sourceDisplayId: string | undefined;
+  if (typeof input.publishedId === 'string') {
+    const source = await publishedCurtain(input.publishedId);
+    if (!source.image || !source.thumbnail) throw new HttpError(404, 'Design preview unavailable.');
+    const config = { design: source.payload as NonNullable<CatalogueConfiguration['design']> };
+    fields = { name: source.name, description: '' };
+    sourceDisplayId = source.displayId!;
+    id = hash(JSON.stringify(['published', sourceDisplayId]));
+    content = { ...config, ...documentDetails(config), image: source.image, thumbnail: source.thumbnail };
+  } else if (input.copyId !== undefined) {
+    fields = designText(input);
     const source = await collection.findOne(owned(owner, input.copyId));
     if (!source) throw new HttpError(404, 'Design not found.');
     if (typeof input.operation !== 'string' || !/^[0-9a-f-]{36}$/.test(input.operation)) throw new HttpError(400, 'Retry duplicating this design.');
@@ -189,18 +293,23 @@ export async function addCatalogueDesign(owner: string, input: Record<string, un
     const { design, selection, image, thumbnail, room, preview, fabrics, details } = source;
     content = { ...(design ? { design } : { selection: selection! }), image, thumbnail, room, preview, fabrics, details };
   } else {
-    const config = configuration(input);
-    const bytes = await previews(input.image);
-    id = hash(config.design ? JSON.stringify(config.design) : JSON.stringify([config.selection, hash(bytes.image.toString('base64'))]));
-    content = { ...config, ...documentDetails(config), image: new Binary(bytes.image), thumbnail: new Binary(bytes.thumbnail) };
+    fields = designText(input);
+    const fabrics = await studioRecordsForDesign(input.design, catalogueRecords);
+    const config = configuration(input, fabrics);
+    const bytes = await curtainDraftPreviews(input.image);
+    id = hash(config.design ? JSON.stringify(config.design) : JSON.stringify([config.selection, hash(Buffer.from(bytes.image.value()).toString('base64'))]));
+    content = { ...config, ...documentDetails(config, fabrics), ...bytes };
   }
   const filter = owned(owner, id);
+  const existing = await collection.findOne(filter, { projection: metadata });
+  if (existing) return { item: view(existing), existing: true };
   const now = new Date();
   const sourceDate = input.copyId === undefined && typeof input.sourceCreated === 'number' &&
     Number.isSafeInteger(input.sourceCreated) && input.sourceCreated > 0 && input.sourceCreated <= now.getTime()
     ? new Date(input.sourceCreated) : now;
   try {
-    const row = { ...filter, ...fields, ...content, id, revision: 1, createdAt: sourceDate, updatedAt: now };
+    const identity = sourceDisplayId ? { sourceDisplayId } : { displayId: await newCurtainDisplayId() };
+    const row = { ...filter, ...fields, ...content, ...identity, id, revision: 1, createdAt: sourceDate, updatedAt: now };
     await collection.insertOne(row);
     return { item: view(row), existing: false };
   } catch (error) {

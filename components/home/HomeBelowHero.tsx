@@ -74,79 +74,68 @@ export default async function HomeBelowHero() {
 {/* Exclusive Curtain Deals Banner */}
 
 
+
+{/* Exclusive Curtain Deals Banner */}
 <section
   aria-labelledby="curtain-deals-heading"
-  className="w-full overflow-hidden bg-[#505D81] text-white"
+  className="w-full overflow-hidden bg-[#23332E] text-white"
   style={{ fontFamily: "'Manrope', sans-serif" }}
 >
-  <div className="mx-auto grid w-full items-stretch px-0 md:grid-cols-[22%_78%] lg:grid-cols-[20%_80%] lg:px-[2.5%]">
+  <div className="mx-auto w-full max-w-[1400px] px-6 py-7 sm:px-8 md:py-9 lg:px-12">
 
-    {/* Banner Image */}
-    <div className="relative min-h-[220px] w-full overflow-hidden md:min-h-[240px] lg:min-h-[200px]">
-      <img
-        src="/images/9.png"
-        alt="Beautiful designer curtains from Dcorhome"
-        width={400}
-        height={350}
-        className="absolute inset-0 h-full w-full object-cover object-center"
-      />
+    {/* Banner Heading */}
+    <h2
+      id="curtain-deals-heading"
+      className="heading mb-5 mt-0 text-center text-[28px] font-semibold leading-tight text-white sm:text-[32px] lg:text-[36px]"
+    >
+      Exclusive Curtain Deals Inside!
+    </h2>
+
+    {/* Banner Description */}
+    <div className="mx-auto mb-6 grid w-full max-w-[1200px] items-start gap-4 text-center md:grid-cols-2 md:gap-10">
+
+      {/* Left Description */}
+      <p className="m-0 text-[15px] font-normal leading-[1.6] text-white md:text-[16px]">
+        Upgrade your interiors with luxurious, custom
+        curtains at unbeatable prices. Don&apos;t miss out
+        on elegant designs crafted for lasting beauty
+        and comfort.
+      </p>
+
+      {/* Right Description */}
+      <p className="m-0 text-[15px] font-normal leading-[1.6] text-white md:text-[16px]">
+        Give your home a fresh look with Dcorhome curtains.
+        Explore beautiful fabrics, colours, and designs at
+        affordable prices to bring warmth, comfort, and style
+        to every corner of your home.
+      </p>
+
     </div>
 
-    {/* Banner Content */}
-    <div className="flex min-w-0 flex-col justify-center px-6 py-6 sm:px-8 md:px-10 lg:px-12 lg:py-4 xl:px-[60px]">
+    {/* Centered Banner Buttons */}
+    <div className="flex flex-wrap items-center justify-center gap-4">
 
-      {/* Banner Heading */}
-      <h2
-        id="curtain-deals-heading"
-        className="heading mb-4 mt-0 text-[28px] font-semibold leading-[1.15] tracking-[-0.5px] text-white sm:text-[32px] lg:text-[36px] xl:text-[38px]"
+      {/* Design Studio Button */}
+      <Link
+        href="/studio"
+        className="inline-flex min-h-[42px] w-[150px] items-center justify-center border-2 border-solid border-white bg-white px-4 py-2 text-[13px] font-semibold uppercase text-[#23332E] transition-colors duration-200 hover:border-[#E8EEE7] hover:bg-[#E8EEE7]"
       >
-        Exclusive Curtain Deals Inside!
-      </h2>
+        Design Studio
+      </Link>
 
-      {/* Banner Description */}
-      <div className="mb-5 grid w-full max-w-[1200px] items-start gap-4 md:grid-cols-2 md:gap-6 lg:gap-8">
+      {/* Contact Us Button */}
+      <Link
+        href="/contact"
+        className="inline-flex min-h-[42px] w-[150px] items-center justify-center border-2 border-solid border-white bg-transparent px-4 py-2 text-[13px] font-semibold uppercase text-white transition-colors duration-200 hover:bg-white hover:text-[#23332E]"
+      >
+        Contact Us
+      </Link>
 
-        {/* Left Description */}
-        <p className="m-0 text-[15px] font-normal leading-[1.5] text-white sm:text-[16px]">
-          Upgrade your interiors with luxurious, custom
-          curtains at unbeatable prices. Don&apos;t miss out
-          on elegant designs crafted for lasting beauty
-          and comfort.
-        </p>
-
-        {/* Right Description */}
-        <p className="m-0 text-[15px] font-normal leading-[1.5] text-white sm:text-[16px]">
-          Give your home a fresh look with Dcorhome curtains.
-          Explore beautiful fabrics, colours, and designs at
-          affordable prices to bring warmth, comfort, and style
-          to every corner of your home.
-        </p>
-
-      </div>
-
-      {/* Banner Buttons */}
-      <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-
-        {/* Get In Touch Button */}
-        <Link
-          href="/contact"
-          className="inline-flex min-h-[38px] min-w-[144px] items-center justify-center border-2 border-solid border-white bg-white px-5 py-2 text-[12px] font-semibold uppercase text-[#505D81] transition-colors duration-200 hover:border-[#E8E9EF] hover:bg-[#E8E9EF]"
-        >
-          Get in touch
-        </Link>
-
-        {/* Contact Us Button */}
-        <Link
-          href="/contact"
-          className="inline-flex min-h-[38px] min-w-[136px] items-center justify-center border-2 border-solid border-white bg-transparent px-5 py-2 text-[12px] font-semibold uppercase text-white transition-colors duration-200 hover:bg-white hover:text-[#505D81]"
-        >
-          Contact us
-        </Link>
-
-      </div>
     </div>
+
   </div>
 </section>
+
 
 
 

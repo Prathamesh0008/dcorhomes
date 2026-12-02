@@ -70,7 +70,8 @@ export async function stageFabricImage(request: NextRequest, name: string, uploa
   if (!origin) throw new HttpError(403, 'Same-origin upload required.');
   mutation(request, fabricImageChunkSize, new URL(origin).origin);
   const { searchParams } = request.nextUrl;
-  const fabricId = searchParams.get('fabric') ?? '';
+  const idValue = searchParams.get('fabric') ?? '';
+  const fabricId = searchParams.get('kind') === 'design' ? 'design:' + idValue : idValue;
   const part = searchParams.get('part');
   const size = Number(searchParams.get('size'));
   const contentType = request.headers.get('content-type') as ContentType;
@@ -78,7 +79,7 @@ export async function stageFabricImage(request: NextRequest, name: string, uploa
     throw new HttpError(400, 'Use JPG, PNG or WEBP images.');
   }
   if (!Number.isSafeInteger(size) || size < 1 || size > fabricImageLimit) throw new HttpError(413, 'Images must be no larger than 5 MB.');
-  if (!/^[a-z0-9][a-z0-9-]{1,59}$/.test(fabricId) || (part !== '0' && (part !== '1' || size <= fabricImageChunkSize))) {
+  if (!/^[a-z0-9][a-z0-9-]{1,59}$/.test(idValue) || (part !== '0' && (part !== '1' || size <= fabricImageChunkSize))) {
     throw new HttpError(400, 'Invalid fabric image upload.');
   }
   const bytes = await readPart(request, part === '0' ? Math.min(size, fabricImageChunkSize) : size - fabricImageChunkSize);
@@ -143,9 +144,19 @@ export async function attachableFabricImages(names: string[], uploader: string) 
   return new Map(rows.map(row => [row._id, row.fabricId]));
 }
 
-export async function savedFabricImage(name: string) {
+export async function savedFabricImage(name: string, storageKey?: string) {
   if (!draftImageName(draftImagePath(name))) throw new HttpError(404, 'Image not found.');
-  const image = await (await images()).findOne({ _id: name, ready: true, expiresAt: { $exists: false } });
+  const image = await (await images()).findOne({ _id: name, ready: true, expiresAt: { $exists: false }, ...(storageKey ? { fabricId: storageKey } : {}) });
   if (!image) throw new HttpError(404, 'Image not found.');
   return image;
+}
+
+export async function draftImageForSaving(path: string, storageKey: string, uploader: string) {
+  const name = draftImageName(path);
+  const image = name && await (await images()).findOne({
+    _id: name, fabricId: storageKey, ready: true,
+    $or: [{ expiresAt: { $exists: false } }, { uploader, expiresAt: { $gt: new Date() } }],
+  });
+  if (!image) throw new HttpError(400, 'One or more curtain images are missing. Replace them and save again.');
+  return image.bytes.value();
 }

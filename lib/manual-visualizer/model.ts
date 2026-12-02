@@ -3,6 +3,7 @@ import type { ManualConfig } from '@/lib/curtains/manual-config';
 import { assetVersion, rendererVersion, demoColors, materials, scenes, studioPhotoScenes, type Material } from './manifest';
 import { visualizerFabric } from './library';
 import { recommendedSheerColors } from './sheer-shades';
+import { publishedMaterial, publishedMaterialId, studioShadePreview } from './published-material';
 import type { CurtainInstallation, CurtainMeasurements, LayerSelection, VisualizerConfiguration } from './types';
 export type { LayerSelection } from './types';
 export type VisualizerDesign = VisualizerConfiguration;
@@ -23,6 +24,7 @@ export function designPreviewKey(design:VisualizerDesign,photo:boolean){
  return JSON.stringify([design.sceneId,main,sheer]);
 }
 export function materialShades(material:Material,fabric:FabricRecord){
+ if(material.published)return fabric.colors.filter(variant=>variant.active!==false && studioShadePreview(fabric,variant.id));
  return fabric.colors.filter(variant=>variant.active!==false&&(material.colorMode==='tint'?/^#[0-9a-f]{6}$/i.test(variant.hexPreview||''):Boolean(variant.textureImage)));
 }
 export function matchingMaterialShade(variants:FabricVariant[],id?:string,name?:string){
@@ -32,7 +34,13 @@ export function matchingMaterialShade(variants:FabricVariant[],id?:string,name?:
 }
 export function availableMaterial(material:Material,records:FabricRecord[]){const f=visualizerFabric(material.fabricId,records);return material.status==='sample'&&Boolean(material.texture)&&Boolean(f&&f.source===material.catalogueSource&&f.active!==false&&(material.colorMode!=='tint'||!f.pattern||['plain','solid'].includes(f.pattern.toLowerCase()))&&materialShades(material,f).some(v=>v.available!==false));}
 export function resolveLayerMaterial(layer:LayerSelection,records:FabricRecord[]){
- const material=materials.find(m=>m.id===layer.materialId),fabric=visualizerFabric(layer.fabricId,records);
+ const fabric=visualizerFabric(layer.fabricId,records);
+ if(fabric){
+  const target=(['main','sheer'] as const).find(key=>layer.materialId===publishedMaterialId(fabric.id,key));
+  const material=target&&publishedMaterial(fabric,target);
+  if(material)return {material,fabric};
+ }
+ const material=materials.find(m=>m.id===layer.materialId);
  if(!material||!fabric||fabric.active===false||material.fabricId!==fabric.id||!availableMaterial(material,records))throw Error('This material needs compatible preview assets.');
  return {material,fabric};
 }
@@ -41,6 +49,12 @@ export function resolveLayer(layer:LayerSelection,records:FabricRecord[]){
  const variant=layer.variantId?fabric.colors.find(v=>v.id===layer.variantId&&v.active!==false&&v.available!==false):undefined;
  const preview=layer.previewColorId?demoColors.find(c=>c.id===layer.previewColorId):undefined;
  if((Boolean(variant)===Boolean(preview))||(layer.variantId&&!variant)||(layer.previewColorId&&!preview))throw Error('Choose an available shade or a preview colour.');
+ if(material.published){
+  const asset=variant&&studioShadePreview(fabric,variant.id);
+  if(!asset||!variant||layer.previewColorId)throw Error('Choose an available shade with a compatible preview.');
+  const effective=asset.texture?{...material,colorMode:'texture' as const,texture:asset.texture}:material;
+  return {material:effective,fabric,variant:asset.texture?{...variant,textureImage:asset.texture}:variant,preview:undefined,hex:asset.hex,shadeName:variant.name,commercial:fabric.source==='supplier'};
+ }
  const hex=preview?.hex||variant?.hexPreview;
  if(material.colorMode!=='tint'&&(!variant?.textureImage||preview))throw Error('This material requires its supplied shade-specific texture.');
  if(material.colorMode==='tint'&&!/^#[0-9a-f]{6}$/i.test(hex||''))throw Error('This shade requires a prepared photographic texture.');
@@ -51,6 +65,7 @@ export function matchSheerToMain(design:VisualizerDesign,records:FabricRecord[])
  if(!design.sheer.enabled||design.sheerColorMode!=='auto'||!main)return design;
  const {shadeName}=resolveLayer(main,records);
  const {material,fabric}=resolveLayerMaterial(design.sheer,records);
+ if(material.published)return design;
  const sheer=design.sheer;
  if(sheer.previewColorId){
   const [shade]=recommendedSheerColors(demoColors,shadeName);
