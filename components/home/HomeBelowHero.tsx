@@ -8,6 +8,7 @@ import HomeContactForm from './HomeContactForm';
 import contactStyles from './HomeContact.module.css';
 import { homepageCatalogue } from '@/lib/server/homepage-catalogue';
 import { editorialContent } from '@/lib/server/content';
+import ClientTestimonialsSlider from "./ClientTestimonialsSlider";
 
 
 
@@ -77,69 +78,22 @@ export default async function HomeBelowHero() {
 
 {/* Exclusive Curtain Deals Banner */}
 <section
-  aria-labelledby="curtain-deals-heading"
-  className="w-full overflow-hidden bg-[#23332E] text-white"
-  style={{ fontFamily: "'Manrope', sans-serif" }}
+  aria-labelledby="home-client-experiences"
+  className="w-full bg-[#F5F2EB] py-6 md:py-9"
 >
-  <div className="mx-auto w-full max-w-[1400px] px-6 py-7 sm:px-8 md:py-9 lg:px-12">
-
-    {/* Banner Heading */}
+  <Container>
     <h2
-      id="curtain-deals-heading"
-      className="heading mb-5 mt-0 text-center text-[28px] font-semibold leading-tight text-white sm:text-[32px] lg:text-[36px]"
+      id="home-client-experiences"
+      className="heading mb-5 text-center text-[26px] font-semibold leading-tight text-[#243A2E] md:mb-6 md:text-[32px]"
     >
-      Exclusive Curtain Deals Inside!
+      Client Experiences
     </h2>
 
-    {/* Banner Description */}
-    <div className="mx-auto mb-6 grid w-full max-w-[1200px] items-start gap-4 text-center md:grid-cols-2 md:gap-10">
-
-      {/* Left Description */}
-      <p className="m-0 text-[15px] font-normal leading-[1.6] text-white md:text-[16px]">
-        Upgrade your interiors with luxurious, custom
-        curtains at unbeatable prices. Don&apos;t miss out
-        on elegant designs crafted for lasting beauty
-        and comfort.
-      </p>
-
-      {/* Right Description */}
-      <p className="m-0 text-[15px] font-normal leading-[1.6] text-white md:text-[16px]">
-        Give your home a fresh look with Dcorhome curtains.
-        Explore beautiful fabrics, colours, and designs at
-        affordable prices to bring warmth, comfort, and style
-        to every corner of your home.
-      </p>
-
+    <div className="mx-auto w-full max-w-[850px] px-2 sm:px-6 md:px-8">
+      <ClientTestimonialsSlider />
     </div>
-
-    {/* Centered Banner Buttons */}
-    <div className="flex flex-wrap items-center justify-center gap-4">
-
-      {/* Design Studio Button */}
-      <Link
-        href="/studio"
-        className="inline-flex min-h-[42px] w-[150px] items-center justify-center border-2 border-solid border-white bg-white px-4 py-2 text-[13px] font-semibold uppercase text-[#23332E] transition-colors duration-200 hover:border-[#E8EEE7] hover:bg-[#E8EEE7]"
-      >
-        Design Studio
-      </Link>
-
-      {/* Contact Us Button */}
-      <Link
-        href="/contact"
-        className="inline-flex min-h-[42px] w-[150px] items-center justify-center border-2 border-solid border-white bg-transparent px-4 py-2 text-[13px] font-semibold uppercase text-white transition-colors duration-200 hover:bg-white hover:text-[#23332E]"
-      >
-        Contact Us
-      </Link>
-
-    </div>
-
-  </div>
+  </Container>
 </section>
-
-
-
-
-
       {/* About Us Section */}
       <Container as="section" className="py-8 md:py-10">
         <div className="grid items-center gap-8 md:grid-cols-2 md:gap-10">
@@ -292,7 +246,7 @@ export default async function HomeBelowHero() {
       <Container as="section" className="pb-6 md:pb-8">
         <div className="grid items-center gap-8 bg-[#eeeae1] md:grid-cols-2">
           <img
-            src="/images/10.png"
+            src="/images/Trending_new.png"
             alt="Designer curtains in a dining room"
             loading="lazy"
             width={1640}
@@ -480,6 +434,7 @@ export default async function HomeBelowHero() {
           </div>
 
           <HomeContactForm />
+
         </Container>
       </section>
     </>
