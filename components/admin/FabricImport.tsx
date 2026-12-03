@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, FileSpreadsheet, ImageIcon, UploadCloud, X } from 'lucide-react';
+import { CheckCircle2, Download, FileSpreadsheet, ImageIcon, UploadCloud, X } from 'lucide-react';
 import {
   assignFabricCategory, cleanCategoryText, detectFabricColumns, fabricBatchSize, fabricColumns, fabricIdPattern, fabricImportDefaults, fabricPreviewImage, fabricRecordBytes,
   mapFabricRows, type FabricData, type FabricSheet, type ImportCheck, type ImportEntry, type ImportResult,
@@ -9,6 +9,8 @@ import {
 import type { FabricCategory } from '@/lib/curtains/categories';
 import { fabricImagePaths, imagePaths, mapFabricImagePaths } from '@/lib/fabric-images';
 import { selectFabricImage, uploadFabricImage, type SelectedFabricImage } from '@/lib/fabric-image-upload';
+import { dialogClass, useCatalogueDialog } from '@/components/design-catalogue/controls';
+import { clearableFabricFields } from '@/lib/fabric-import';
 
 export type FabricImportImages = Record<string, SelectedFabricImage>;
 export type FabricImportEditor = {
@@ -25,7 +27,10 @@ type Row = ImportEntry & {
   selected: boolean;
   check?: ImportCheck;
   result?: ImportResult;
+  excluded?: boolean;
 };
+type DuplicateMode = 'skip' | 'update' | 'new';
+type Summary = { results: ImportResult[]; detected: number };
 
 const endpoint = '/api/admin/fabric-import';
 const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[#DFE4DA] bg-white px-4 text-sm hover:bg-[#F5F6F2] disabled:opacity-50';
@@ -34,9 +39,9 @@ const field = 'min-h-11 min-w-0 rounded-lg border border-[#DFE4DA] bg-white px-2
 const text = (row: Row, key: string) => typeof row.payload[key] === 'string' ? String(row.payload[key]) : '';
 const issues = (row: Row) => [...row.errors, ...row.check?.errors || []];
 const completed = (row: Row) => row.result?.status === 'imported' || row.result?.status === 'updated';
-const eligible = (row: Row) => !completed(row) && row.result?.status !== 'skipped';
+const eligible = (row: Row) => !row.excluded && !completed(row) && row.result?.status !== 'skipped';
 const message = (error: unknown) => error instanceof Error ? error.message : 'The import operation could not be completed.';
-const entry = (row: Row): ImportEntry => ({ row: row.row, token: row.token, payload: row.payload, revision: row.check?.revision });
+const entry = (row: Row): ImportEntry => ({ row: row.row, token: row.token, payload: row.payload, revision: row.check?.revision, changes: row.changes, clear: row.clear, primaryOnly: row.primaryOnly });
 const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
 async function request(action = '', body?: unknown, file?: File) {
@@ -62,6 +67,26 @@ function occurrences(rows: Row[]) {
   return counts;
 }
 
+function ImportConfirmation({ summary, done, catalogue }: { summary: Summary; done: () => void; catalogue: () => void }) {
+  const dialog = useCatalogueDialog();
+  const { results, detected } = summary;
+  const added = results.filter(row => row.status === 'imported').length;
+  const updated = results.filter(row => row.status === 'updated').length;
+  const failed = results.filter(row => row.status === 'failed');
+  const skipped = results.length - added - updated - failed.length;
+  const title = failed.length ? 'Fabric import completed with errors' : added || updated ? 'Fabric import completed successfully!' : 'No new records imported';
+  return <dialog ref={dialog} aria-labelledby="fabric-import-confirmation" className={dialogClass} onCancel={event => { event.preventDefault(); done(); }}>
+    <div className="space-y-4 p-5 text-[#20372E]">
+      <h2 id="fabric-import-confirmation" className="m-0 flex items-center gap-2 text-lg font-medium">{!failed.length && added + updated > 0 && <CheckCircle2 size={23} aria-hidden="true"/>}{title}</h2>
+      <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
+        {[['Detected', detected], ['Total processed', results.length], ['New fabrics added', added], ['Existing fabrics updated', updated], ['Skipped', skipped], ['Failed', failed.length], ['Outside this run', detected - results.length]].map(([label, count]) => <div key={label} className="contents"><dt>{label}</dt><dd className="m-0 text-right font-medium">{count}</dd></div>)}
+      </dl>
+      {failed.length > 0 && <ul aria-label="Failed rows" className="max-h-40 overflow-auto rounded-lg bg-[#F5F6F2] p-4 text-sm">{failed.map(row => <li key={row.row}>Row {row.row}{row.id && ` (${row.id})`} — {row.message}</li>)}</ul>}
+      <div className="flex flex-wrap justify-end gap-2"><button type="button" autoFocus className={secondary} onClick={done}>Done</button><button type="button" className={primary} onClick={catalogue}>View Fabric Catalogue</button></div>
+    </div>
+  </dialog>;
+}
+
 export default function FabricImport({ close, edit, refresh }: {
   close: () => void;
   edit: (options: FabricImportEditor) => void;
@@ -75,7 +100,8 @@ export default function FabricImport({ close, edit, refresh }: {
   const [mapping, setMapping] = useState<string[]>([]);
   const [mappingDirty, setMappingDirty] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
-  const [update, setUpdate] = useState(false);
+  const [mode, setMode] = useState<DuplicateMode>('skip');
+  const [summary, setSummary] = useState<Summary | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -85,12 +111,14 @@ export default function FabricImport({ close, edit, refresh }: {
   const picker = useRef<HTMLInputElement>(null);
   const uploads = useRef(new Set<string>());
   const edited = useRef(false);
-  const counts = occurrences(rows);
+  const activeRows = rows.filter(row => !row.excluded);
+  const counts = occurrences(activeRows);
   const selected = rows.filter(row => row.selected && eligible(row));
   const valid = rows.filter(row => row.check && !issues(row).length).length;
   const duplicates = rows.filter(row => row.check?.duplicate || (counts.get(text(row, 'id')) || 0) > 1).length;
   const results = rows.flatMap(row => row.result ?? []);
   const failed = rows.filter(row => row.result?.status === 'failed');
+  const priorSelectedIds = new Set<string>();
   const unknown = sheet?.headers.filter((_, index) => !mapping[index]).length || 0;
 
   useEffect(() => {
@@ -129,7 +157,8 @@ export default function FabricImport({ close, edit, refresh }: {
     setRows([]);
     setMapping([]);
     setMappingDirty(false);
-    setUpdate(false);
+    setMode('skip');
+    setSummary(null);
     edited.current = false;
     setError('');
     setStatus('');
@@ -166,9 +195,17 @@ export default function FabricImport({ close, edit, refresh }: {
       apply: (payload, images) => {
         edited.current = true;
         Object.values(images).forEach(image => uploads.current.add(image.preview));
-        const next = records.map(other => other.row === row.row
-          ? { ...other, payload, images, errors: [], check: undefined, result: undefined }
-          : other);
+        const next = records.map(other => {
+          if (other.row !== row.row) return other;
+          const changed = new Set([...Object.keys(other.payload), ...Object.keys(payload)]
+            .filter(key => JSON.stringify(payload[key]) !== JSON.stringify(other.payload[key])));
+          const cleared = clearableFabricFields.filter(key => changed.has(key) &&
+            (!Object.hasOwn(payload, key) || payload[key] === '' || Array.isArray(payload[key]) && !payload[key].length));
+          return { ...other, payload, images, errors: [], check: undefined, result: undefined,
+            changes: [...new Set([...other.changes ?? [], ...changed])].filter(key => Object.hasOwn(payload, key)),
+            clear: [...new Set([...(other.clear ?? []).filter(key => !changed.has(key)), ...cleared])],
+            primaryOnly: other.primaryOnly && !changed.has('images'), };
+        });
         setRows(next);
         void perform(async () => { await validate(next); });
       },
@@ -178,14 +215,26 @@ export default function FabricImport({ close, edit, refresh }: {
           return base.map(other => other.row === row.row ? { ...other, payload, result, images: {}, selected: false } : other);
         });
         setStatus(result.message);
+        setSummary({ results: [result], detected: records.length });
       },
     });
   }
 
   async function mapped(source: FabricSheet, columns: string[], autoEdit: boolean) {
-    const next: Row[] = mapFabricRows(source, columns, window.location.origin, categories).map(row => ({
-      ...row, token: crypto.randomUUID(), selected: true, images: {},
-    }));
+    const next: Row[] = mapFabricRows(source, columns, window.location.origin, categories).map(row => {
+      const paths = new Set(fabricImagePaths(row.payload));
+      const images: FabricImportImages = {};
+      const replacements = new Map<string, string>();
+      for (const embedded of source.images ?? []) {
+        if (row.payload.id !== embedded.id || !paths.has(embedded.path)) continue;
+        const bytes = Uint8Array.from(atob(embedded.data), character => character.charCodeAt(0));
+        const image = selectFabricImage(new File([bytes], embedded.path.split('/').at(-1)!, { type: embedded.type }));
+        images[image.path] = image;
+        replacements.set(embedded.path, image.path);
+        uploads.current.add(image.preview);
+      }
+      return { ...row, payload: mapFabricImagePaths(row.payload, path => replacements.get(path) ?? path), token: crypto.randomUUID(), selected: true, images };
+    });
     setRows(next);
     const checked = await validate(next);
     setMappingDirty(false);
@@ -196,7 +245,7 @@ export default function FabricImport({ close, edit, refresh }: {
     const tokens = new Set(targets.map(row => row.token));
     edited.current = true;
     const next = rows.map(row => tokens.has(row.token) ? {
-      ...row, payload: assignFabricCategory(row.payload, category), check: undefined, result: undefined,
+      ...row, payload: assignFabricCategory(row.payload, category), changes: [...new Set([...row.changes ?? [], 'category', 'categoryId'])], check: undefined, result: undefined,
       errors: row.errors.filter(error => !/^Category(?: ID)? contains a formula\./.test(error)),
     } : row);
     setRows(next);
@@ -237,7 +286,7 @@ export default function FabricImport({ close, edit, refresh }: {
       release();
       setFilename(file.name);
       setSheet(parsed);
-      setUpdate(false);
+      setMode('skip');
       edited.current = false;
       const columns = detectFabricColumns(parsed.headers);
       setMapping(columns);
@@ -265,7 +314,7 @@ export default function FabricImport({ close, edit, refresh }: {
             const payload: FabricData = referenced.length
               ? mapFabricImagePaths(row.payload, path => path.toLowerCase() === filename ? image.path : path)
               : { ...row.payload, images: [...imagePaths(row.payload.images), image.path] };
-            return { ...row, payload, images: { ...row.images, [image.path]: image }, result: undefined };
+            return { ...row, payload, changes: [...new Set([...row.changes ?? [], 'images', ...(referenced.length ? ['colors'] : [])])], images: { ...row.images, [image.path]: image }, result: undefined };
           });
         } catch (error) { errors.push(message(error)); }
       }
@@ -276,15 +325,18 @@ export default function FabricImport({ close, edit, refresh }: {
   }
 
   function save(onlyFailures: boolean) {
+    const update = mode === 'update';
     const targets = onlyFailures ? failed.filter(row => row.selected) : selected;
     if (!targets.length || mappingDirty) return;
-    if (update && !window.confirm('Apply selected changes as private drafts? Existing draft fields will be replaced by this import.')) return;
+    if (update && !window.confirm('Apply selected changes as private drafts? Blank fields keep their existing values unless listed in Clear Fields.')) return;
     void perform(async () => {
       const seen = new Set<string>();
       let written = false;
+      const runResults: ImportResult[] = [];
       const total = targets.length;
       setProgress({ done: 0, total });
       function apply(results: ImportResult[]) {
+        runResults.push(...results);
         const indexed = new Map(results.map(result => [result.row, result]));
         setRows(previous => previous.map(row => {
           const result = indexed.get(row.row);
@@ -318,7 +370,9 @@ export default function FabricImport({ close, edit, refresh }: {
         if (plan.length) {
           try {
             const response = await request('save', { entries: plan.map(entry), update });
-            settled.push(...await response.json() as ImportResult[]);
+            const returned: ImportResult[] = await response.json();
+            const byRow = new Map(returned.map(item => [item.row, item]));
+            for (const row of plan) settled.push(byRow.get(row.row) ?? { row: row.row, id: text(row, 'id'), status: 'failed', message: 'The server did not confirm this row. Retry to check its result.' });
           } catch (error) {
             for (const row of plan) settled.push({ row: row.row, id: text(row, 'id'), status: 'failed', message: message(error) });
           }
@@ -330,6 +384,7 @@ export default function FabricImport({ close, edit, refresh }: {
         if (written) await refresh();
         setStatus('Import finished. Review the results below.');
       } catch { setStatus('Import finished. Use Reload records to refresh the catalogue.'); }
+      setSummary({ results: runResults, detected: rows.length });
     });
   }
 
@@ -422,20 +477,22 @@ export default function FabricImport({ close, edit, refresh }: {
           }}/>
         </label>
         <label className="grid gap-1 text-xs font-medium">Duplicate records
-          <select className={field} value={update ? 'update' : 'skip'} disabled={busy} onChange={event => {
-            const next = event.target.value === 'update';
-            setUpdate(next);
-            if (next) setRows(previous => previous.map(row => row.result?.status === 'skipped' && row.check?.duplicate
-              ? { ...row, result: undefined, selected: true }
-              : row));
+          <select className={field} value={mode} disabled={busy} onChange={event => {
+            const next = event.target.value as DuplicateMode;
+            setMode(next);
+            setRows(previous => previous.map(row => {
+              if (row.excluded || completed(row) || !row.check?.duplicate) return row;
+              if (next === 'new') return { ...row, selected: false };
+              return { ...row, selected: true, ...(row.result?.status === 'skipped' ? { result: undefined } : {}) };
+            }));
           }}>
-            <option value="skip">Skip duplicate records</option><option value="update">Update existing records</option>
+            <option value="skip">Skip existing records</option><option value="update">Update existing records</option><option value="new">Import new records only</option>
           </select>
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span aria-live="polite">{rows.length} total · {valid} valid · {rows.filter(row => issues(row).length).length} invalid · {duplicates} duplicate · {selected.length} selected</span>
-        <button type="button" className={secondary} disabled={busy} onClick={() => setRows(previous => previous.map(row => ({ ...row, selected: eligible(row) })))}>Select All</button>
+        <button type="button" className={secondary} disabled={busy} onClick={() => setRows(previous => previous.map(row => ({ ...row, selected: eligible(row) && (mode !== 'new' || !row.check?.duplicate) })))}>Select All</button>
         <button type="button" className={secondary} disabled={busy || !selected.length} onClick={() => setRows(previous => previous.map(row => ({ ...row, selected: false })))}>Deselect All</button>
         <button type="button" className={secondary} disabled={busy || mappingDirty || !rows.some(eligible)} onClick={() => void perform(async () => { await validate(rows); })}>Validate again</button>
       </div>
@@ -456,10 +513,12 @@ export default function FabricImport({ close, edit, refresh }: {
           <thead className="sticky top-0 bg-[#F5F6F2]"><tr>{['Select', 'Row', 'Image', 'Fabric ID', 'Name', 'Category', 'Description', 'Source', 'Status', 'Actions'].map(column => <th key={column} scope="col" className="p-2">{column}</th>)}</tr></thead>
           <tbody>{rows.map(row => {
             const id = text(row, 'id'), rowIssues = issues(row);
+            const willSkip = !!row.check?.duplicate && mode !== 'update' || priorSelectedIds.has(id);
+            if (eligible(row) && row.selected && row.check && !rowIssues.length && !willSkip) priorSelectedIds.add(id);
             const path = imagePaths(row.payload.images)[0] || fabricImagePaths(row.payload)[0];
             const src = row.images[path]?.preview || fabricPreviewImage(path);
             return <tr key={row.token} className={'border-t border-[#DFE4DA] align-top ' + (rowIssues.length || row.result?.status === 'failed' ? 'bg-[#fff5f2]' : '')}>
-              <td className="p-2"><input type="checkbox" aria-label={'Select row ' + row.row} className="size-4 accent-[#20372E]" checked={row.selected} disabled={busy || !eligible(row)} onChange={event => {
+              <td className="p-2"><input type="checkbox" aria-label={'Select row ' + row.row} className="size-4 accent-[#20372E]" checked={row.selected} disabled={busy || !eligible(row) || mode === 'new' && !!row.check?.duplicate} onChange={event => {
                 const selected = event.target.checked;
                 setRows(previous => previous.map(other => other.row === row.row ? { ...other, selected } : other));
               }}/></td>
@@ -479,14 +538,14 @@ export default function FabricImport({ close, edit, refresh }: {
               <td className="min-w-28 max-w-44 break-words p-2"><p className="line-clamp-3" title={text(row, 'description')}>{text(row, 'description')}</p></td>
               <td className="p-2">{text(row, 'source')}</td>
               <td className="min-w-36 max-w-60 break-words p-2">
-                {row.result ? <p className="font-medium capitalize">{row.result.status} · {row.result.message}</p> : rowIssues.length ? <p className="font-medium text-[#99463b]">Invalid</p> : row.check ? <p>Valid</p> : <p>Awaiting validation</p>}
+                {row.result ? <p className="font-medium capitalize">{row.result.status} · {row.result.message}</p> : row.excluded ? <p>Excluded from import</p> : rowIssues.length ? <p className="font-medium text-[#99463b]">Invalid</p> : row.check ? <p>{willSkip ? 'Will skip' : row.check.duplicate ? 'Will update' : 'Will create'}</p> : <p>Awaiting validation</p>}
                 {row.check?.duplicate && <p>Existing {row.check.duplicate}</p>}
                 {(counts.get(id) || 0) > 1 && <p>Repeated in this file</p>}
                 {rowIssues.map((issue, index) => <p key={index} className="mt-1 text-[#99463b]">{issue}</p>)}
               </td>
               <td className="whitespace-nowrap p-2">
                 <button type="button" className="min-h-11 px-2 underline disabled:opacity-50" disabled={busy || mappingDirty || !eligible(row)} onClick={() => editRow(row, sheet.rows.length === 1)}>Edit</button>
-                <button type="button" className="min-h-11 px-2 text-[#99463b] underline disabled:opacity-50" disabled={busy || completed(row)} onClick={() => setRows(previous => previous.filter(other => other.row !== row.row))}>Remove</button>
+                <button type="button" className="min-h-11 px-2 text-[#99463b] underline disabled:opacity-50" disabled={busy || completed(row)} onClick={() => setRows(previous => previous.map(other => other.row === row.row ? { ...other, excluded: !other.excluded, selected: !!other.excluded && (mode !== 'new' || !other.check?.duplicate) } : other))}>{row.excluded ? 'Restore' : 'Remove'}</button>
               </td>
             </tr>;
           })}</tbody>
@@ -502,5 +561,6 @@ export default function FabricImport({ close, edit, refresh }: {
       </div>}
       <button type="button" className={primary} disabled={busy || mappingDirty || !selected.length} onClick={() => save(false)}>Import Selected Fabrics</button>
     </>}
+    {summary && <ImportConfirmation summary={summary} done={() => setSummary(null)} catalogue={close}/>}
   </section>;
 }

@@ -5,7 +5,8 @@ import { catalogueRecords } from '@/data/catalogue';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { draftImageName, fabricImagePaths, mapFabricImagePaths } from '@/lib/fabric-images';
 import {
-  approvedImagePath, assignFabricCategory, fabricBatchSize, fabricIdPattern, fabricRecordBytes, matchFabricCategory, type ImportCheck, type ImportEntry, type ImportResult,
+  approvedImagePath, assignFabricCategory, clearableFabricFields, fabricBatchSize, fabricIdPattern, fabricRecordBytes, importedFabricShade, matchFabricCategory, type ImportCheck, type ImportEntry, type ImportResult,
+  type FabricData,
 } from '@/lib/fabric-import';
 import { draftCollection, validateDraft } from './admin-drafts';
 import { attachableFabricImages, withFabricImageTransaction } from './fabric-draft-images';
@@ -17,7 +18,7 @@ import { adminFabricCategories } from './fabric-category-drafts';
 
 type Candidate = { entry: ImportEntry; check: ImportCheck; payload?: FabricRecord };
 type Receipt = { _id: ObjectId; action: 'fabric_import'; actor: string; target: string; at: Date; result: ImportResult };
-const publishedIds = new Set(catalogueRecords.map(record => record.id));
+const repositoryRecords = new Map(catalogueRecords.map(record => [record.id, record]));
 const validToken = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const receiptId = (actor: string, token: string) => new ObjectId(createHash('sha256').update(actor + ':' + token.toLowerCase()).digest('hex').slice(0, 24));
 const identifier = (entry: ImportEntry) => typeof entry.payload.id === 'string' ? entry.payload.id : '';
@@ -28,45 +29,83 @@ export function importEntries(input: unknown): ImportEntry[] {
   for (const entry of input) {
     if (!entry || !Number.isSafeInteger(entry.row) || entry.row < 1 || typeof entry.token !== 'string' ||
       !validToken.test(entry.token) || !entry.payload || typeof entry.payload !== 'object' ||
-      Array.isArray(entry.payload) || rows.has(entry.row) || tokens.has(entry.token.toLowerCase())) {
+      Array.isArray(entry.payload) || rows.has(entry.row) || tokens.has(entry.token.toLowerCase()) ||
+      (entry.primaryOnly !== undefined && typeof entry.primaryOnly !== 'boolean') ||
+      (entry.changes !== undefined && (!Array.isArray(entry.changes) || entry.changes.length > 160 || entry.changes.some((key: unknown) => typeof key !== 'string' || !Object.hasOwn(entry.payload, key)))) ||
+      (entry.clear !== undefined && (!Array.isArray(entry.clear) || entry.clear.length > clearableFabricFields.length || entry.clear.some((key: unknown) => typeof key !== 'string' || !clearableFabricFields.includes(key))))) {
       throw new HttpError(400, 'The import batch has invalid or repeated row identifiers.');
     }
     rows.add(entry.row);
     tokens.add(entry.token.toLowerCase());
   }
-  return input;
+  return input.map(entry => {
+    if (entry.payload.id !== undefined && entry.payload.id !== '') return entry;
+    const id = entry.token.toLowerCase();
+    return { ...entry, payload: { ...entry.payload, id, slug: entry.payload.slug || id } };
+  });
 }
 
 async function review(entries: ImportEntry[], actor: string, pending: Set<string>) {
   const ids = [...new Set(entries.map(identifier).filter(id => fabricIdPattern.test(id)))];
   const origin = process.env.SITE_URL ? new URL(process.env.SITE_URL).origin : '';
   const previews = entries.map(entry => {
-    const payload = mapFabricImagePaths(entry.payload, path => approvedImagePath(path, origin));
+    const payload: FabricData = mapFabricImagePaths(entry.payload, path => approvedImagePath(path, origin));
     return { entry, payload, images: fabricImagePaths(payload).flatMap(path => draftImageName(path) ?? []) };
   });
   const names = [...new Set(previews.flatMap(item => item.images))].filter(name => !pending.has(name));
   const [rows, references, categories] = await Promise.all([
     ids.length ? (await draftCollection()).find({ _id: { $in: ids.map(id => 'fabric:' + id) } })
-      .project<{ id: string; revision: number }>({ _id: 0, id: 1, revision: 1 }).toArray() : [],
+      .project<{ id: string; revision: number; payload: FabricRecord }>({ _id: 0, id: 1, revision: 1, payload: 1 }).toArray() : [],
     attachableFabricImages(names, actor),
     adminFabricCategories(),
   ]);
-  const revisions = new Map(rows.map(row => [row.id, row.revision]));
+  const drafts = new Map(rows.map(row => [row.id, row]));
   return Promise.all(previews.map(async ({ entry, payload, images }): Promise<Candidate> => {
     const id = identifier(entry);
-    const revision = revisions.get(id) ?? 0;
+    const draft = drafts.get(id);
+    const revision = draft?.revision ?? 0;
+    const existing = draft?.payload ?? repositoryRecords.get(id);
     const check: ImportCheck = { row: entry.row, revision, errors: [] };
     if (revision) check.duplicate = 'draft';
-    else if (publishedIds.has(id)) check.duplicate = 'published';
+    else if (existing) check.duplicate = 'published';
     try {
-      if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > fabricRecordBytes - 1024) throw new HttpError(413, 'This fabric exceeds the draft size limit.');
-      const match = matchFabricCategory(payload, categories);
+      const changes = new Set(entry.changes ?? Object.keys(payload));
+      const categoryInput = existing && !changes.has('category') && !changes.has('categoryId')
+        ? { categoryId: existing.categoryId, category: existing.category } : payload;
+      const match = matchFabricCategory(categoryInput, categories);
       if (!match.category) {
         check.categoryError = match.error;
         throw new HttpError(400, match.error);
       }
       check.category = { id: match.category.id, name: match.category.name };
-      const record = assignFabricCategory(payload, match.category);
+      const values = existing ? Object.fromEntries([...changes].map(key => [key, payload[key]])) : payload;
+      const record = assignFabricCategory({ ...existing, ...values, id, slug: payload.slug || id }, match.category);
+      if (existing && Array.isArray(record.images) && !record.images.length) record.images = existing.images;
+      if (existing && entry.primaryOnly && Array.isArray(record.images) && record.images.length === 1) {
+        record.images = [...new Set([...record.images, ...existing.images.slice(1)])];
+      }
+      if (record.patternRepeatCm && typeof record.patternRepeatCm === 'object' && !Array.isArray(record.patternRepeatCm)) {
+        record.patternRepeatCm = { horizontal: 0, vertical: 0, ...existing?.patternRepeatCm, ...record.patternRepeatCm };
+      }
+      if (Array.isArray(record.colors) && record.colors.length) {
+        const shades = new Map(existing?.colors.map(shade => [shade.id, shade]));
+        const updated = record.colors.map(shade => shade && typeof shade === 'object' && !Array.isArray(shade)
+          ? { available: null, ...shades.get(shade.id), ...shade } : shade);
+        const supplied = new Set(updated.map(shade => shade?.id));
+        record.colors = [...updated, ...(existing?.colors.filter(shade => !supplied.has(shade.id)) ?? [])];
+      } else if (Array.isArray(record.colors)) {
+        const generated = importedFabricShade(record);
+        const original = existing?.colors[0];
+        if (generated && (!existing || (existing.colors.length === 1 && original?.id === generated.id))) {
+          record.colors = [original ? { ...original, ...generated, family: original.family, available: original.available } : generated];
+        } else if (existing) record.colors = existing.colors;
+      }
+      for (const key of entry.clear ?? []) {
+        if (key === 'description') record[key] = '';
+        else if (key === 'images' || key === 'compatibleHeadingStyles') record[key] = [];
+        else delete record[key];
+      }
+      if (Buffer.byteLength(JSON.stringify(record), 'utf8') > fabricRecordBytes - 1024) throw new HttpError(413, 'This fabric exceeds the draft size limit.');
       const data = await validateDraft({ kind: 'fabric', id, name: record.name, payload: record }, categories);
       const fabric = data.payload as FabricRecord;
       if (images.some(image => !pending.has(image) && references.get(image) !== id)) {

@@ -145,15 +145,18 @@ async function run() {
     name: username, role: 'admin', status: 'active', mustChangePassword: false, sessionVersion: 1, createdAt: at, updatedAt: at });
   await db.collection('accounts').insertOne({ _id: new ObjectId(), userId: user, accountId: user.toHexString(), providerId: 'credential',
     password: await hashPassword(password), createdAt: at, updatedAt: at });
-  server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', '3358'], {
-    env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let logs = '';
-  for (const output of [server.stdout, server.stderr]) output.on('data', bytes => { logs += bytes; });
-  await waitFor(async () => {
-    if (server.exitCode !== null) throw Error(logs.slice(-1200));
-    try { return (await api(endpoint)).status === 401; } catch { return false; }
-  }, 'production server');
+  async function startApplication() {
+    server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', '3358'], {
+      env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let logs = '';
+    for (const output of [server.stdout, server.stderr]) output.on('data', bytes => { logs += bytes; });
+    await waitFor(async () => {
+      if (server.exitCode !== null) throw Error(logs.slice(-1200));
+      try { return (await api(endpoint, { anonymous: true })).status === 401; } catch { return false; }
+    }, 'production server');
+  }
+  await startApplication();
 
   stage = 'authorization, limits, template and spreadsheet safety';
   for (const action of ['template', 'validate', 'save', 'report', 'parse']) {
@@ -259,8 +262,12 @@ async function run() {
   assert.equal((await api(publicImage, { anonymous: true })).status, 200);
   assert.equal((await api('/api/admin/fabric-images/' + pending._id, { anonymous: true })).status, 401);
   assert.equal((await api('/collections/' + draft.id, { anonymous: true })).status, 200);
+  const manualLive = await json(await api('/api/fabrics?live=1&q=Manual%20Silk%20Fixture', { anonymous: true }));
+  assert.equal(manualLive.result.items[0].displayId, confirmed.displayId);
   await visit('/collections');
   const publicCard = '[...document.querySelectorAll("[data-testid=swatch-card]")].find(card => card.textContent.includes("Manual Silk Fixture"))';
+  await until(publicCard, 'published manual fabric is in the public swatch results');
+  await evaluate(`(${publicCard}).scrollIntoView({ block: 'center' })`);
   await until(`(${publicCard})?.textContent.includes("Silk") && (${publicCard}).textContent.includes("Verified textured sample.") && (${publicCard}).querySelector("img").naturalWidth===222`, 'fresh public catalogue shows saved fabric and cover');
   await visit('/collections/' + draft.id);
   await until('document.querySelector("[data-testid=fabric-viewer] img")?.naturalWidth===222', 'public product primary image');
@@ -330,6 +337,7 @@ async function run() {
   }
   assert.equal((await submitFabricEnquiry(draft.id, generated.id, false)).status, 400);
   assert.equal(await db.collection('enquiries').countDocuments({ kind: 'customer-enquiry' }), 0);
+  await draftCollection.updateOne({ _id: draft._id }, { $set: { publicPayload: draft.publicPayload } });
 
   const dialog = 'document.querySelector("dialog[open]")';
   const receipts = [];
@@ -437,7 +445,7 @@ async function run() {
   await browserTemplate.xlsx.readFile(downloadedTemplate);
   assert.ok(browserTemplate.getWorksheet('Instructions'));
   const csvPath = path.join(output, 'single.csv');
-  fs.writeFileSync(csvPath, 'Title, Category, Source, Shade ID, Color, Color Code, Shade Family, Hex, Image URL\nSingle Linen,Linen,demo,ivory,Ivory,IV,White,#ECE4CE,/images/living-drapery.jpg\n');
+  fs.writeFileSync(csvPath, 'Fabric ID,Title, Category, Source, SKU, Description, Image URL\nsingle-linen,Single Linen,Linen,supplier,CSV-101,Single row textile,/images/living-drapery.jpg\n');
   await upload('input[aria-label="Choose spreadsheet"]', csvPath);
   await until('document.querySelector("form h2")?.textContent === "Add Fabric" && ' + field('Name') + '?.querySelector("input").value === "Single Linen"', 'automatically populated form');
   assert.equal(await evaluate('(' + field('ID') + ').querySelector("input").value'), 'single-linen');
@@ -446,16 +454,22 @@ async function run() {
   await button('Save draft', 'document.querySelector("form")');
   await until('Array.from(document.querySelectorAll("[aria-label]")).some(element => element.getAttribute("aria-label") === "Import results" && element.innerText.includes("1 imported"))', 'single row saved');
   const drafts = db.collection('admin_content_drafts');
-  assert.equal((await drafts.findOne({ _id: 'fabric:single-linen' })).payload.name, 'Single Linen (reviewed)');
+  const single = await drafts.findOne({ _id: 'fabric:single-linen' });
+  assert.equal(single.payload.name, 'Single Linen (reviewed)');
+  assert.equal(single.payload.colors[0].variantSku, 'CSV-101');
+  await until('[...document.querySelectorAll("article h2")].some(title=>title.textContent==="Single Linen (reviewed)")', 'single import refreshes the admin catalogue');
+  const importDialog = 'document.querySelector("dialog[aria-labelledby=fabric-import-confirmation][open]")';
+  await until(importDialog + '?.textContent.includes("Fabric import completed successfully!")', 'single import confirmation');
+  await button('Done', importDialog);
   await button('Remove file');
   await until('!document.body.innerText.includes("single.csv")', 'removed spreadsheet');
 
   stage = 'multi-row XLSX mapping, images, validation and partial failure';
   const input = new Workbook();
   const sheet = input.addWorksheet('Fabrics');
-  const columns = ['Fabric code', 'Textile label', 'Category', 'Source', 'Shade ID', 'Colour', 'Colour Code', 'Colour Family', 'Image URLs', 'Weight Gsm'];
+  const columns = ['Fabric code', 'Textile label', 'Category', 'Source', 'Shade ID', 'Colour', 'Colour Code', 'Colour Family', 'Image URLs', 'Weight Gsm', 'SKU', 'Shade SKU', 'Description'];
   sheet.addRow(columns);
-  const data = (id, name, image = '', weight = '') => [id, name, 'Linen', 'DEMO', 'ivory', 'Ivory', 'IV', 'White', image, weight];
+  const data = (id, name, image = '', weight = '') => [id, name, 'Linen', 'DEMO', 'ivory', 'Ivory', 'IV', 'White', image, weight, 'XLS-201', 'XLS-201-IV', 'Imported linen sample'];
   sheet.addRows([data('bulk-linen', 'Bulk Linen', 'warehouse-cover.jpg', 180), data('bulk-linen', 'Duplicate Linen'),
     data('reject-linen', 'Temporarily rejected'), data('missing-linen', ''), data('single-linen', 'Explicit revision')]);
   const xlsxPath = path.join(output, 'bulk.xlsx');
@@ -496,6 +510,9 @@ async function run() {
   await db.command({ collMod: 'admin_content_drafts', validator: { _id: { $ne: 'fabric:reject-linen' } }, validationAction: 'error' });
   await button('Import Selected Fabrics');
   await until('document.body.innerText.includes("1 imported") && document.body.innerText.includes("2 skipped") && document.body.innerText.includes("2 failed")', 'partial import result');
+  await until('[...document.querySelectorAll("article h2")].some(title=>title.textContent==="Bulk Linen reviewed")', 'bulk import refreshes the admin catalogue');
+  await until(importDialog + '?.textContent.includes("Failed2") && ' + importDialog + '?.textContent.includes("Total processed5")', 'accurate partial import confirmation');
+  await button('Done', importDialog);
   const saved = await drafts.findOne({ _id: 'fabric:bulk-linen' });
   assert.equal(saved.payload.name, 'Bulk Linen reviewed');
   assert.equal(saved.payload.weightGsm, 180);
@@ -516,6 +533,7 @@ async function run() {
   await db.command({ collMod: 'admin_content_drafts', validator: {} });
   await button('Retry failed rows');
   await until('document.body.innerText.includes("2 imported") && document.body.innerText.includes("1 failed")', 'isolated retry result');
+  await button('Done', importDialog);
   const recovered = await drafts.findOne({ _id: 'fabric:reject-linen' });
   assert.equal((await api(recovered.payload.images[0])).status, 200);
   await button('Edit', row('missing-linen'));
@@ -525,10 +543,12 @@ async function run() {
   await until('document.querySelector("tbody")?.innerText.includes("Missing Linen corrected")', 'corrected row');
   await button('Import Selected Fabrics');
   await until('document.body.innerText.includes("3 imported")', 'corrected import');
+  await button('Done', importDialog);
   const duplicateControl = 'Array.from(document.querySelectorAll("label")).find(label => label.firstChild?.textContent === "Duplicate records")';
   await fill('select', 'update', duplicateControl);
   await button('Import Selected Fabrics');
   await until('document.body.innerText.includes("1 updated")', 'confirmed duplicate update');
+  await button('Done', importDialog);
   assert.equal((await drafts.findOne({ _id: 'fabric:single-linen' })).payload.name, 'Explicit revision');
 
   stage = 'private drafts, manual editing, export and idempotency';
@@ -567,6 +587,81 @@ async function run() {
   await fill('input[placeholder="Search fabrics"]', 'Bulk Linen reviewed');
   await until('document.body.innerText.includes("Bulk Linen reviewed")', 'private catalogue refreshed after browser navigation');
 
+  stage = 'publishing imported drafts and validating the public product flow';
+  const importedCard = '[...document.querySelectorAll("article")].find(card=>card.querySelector("h2")?.textContent==="Bulk Linen reviewed")';
+  const publicImportImage = privateImage.replace('/api/admin/fabric-images/', '/api/fabrics/images/');
+  const jsonResponse = async route => json(await api(route, { anonymous: true }));
+  const liveSearch = query => jsonResponse('/api/fabrics?live=1&q=' + encodeURIComponent(query));
+  const publishDraft = (id, revision, options = {}) => api('/api/admin/drafts', { method: 'PATCH', body: { kind: 'fabric', id, revision }, ...options });
+  assert.equal((await liveSearch('Bulk Linen reviewed')).result.total, 0);
+  assert.equal((await api(publicImportImage, { anonymous: true })).status, 404);
+  assert.equal((await submitFabricEnquiry(saved.id, 'ivory')).status, 400);
+  assert.equal((await publishDraft(saved.id, saved.revision, { anonymous: true })).status, 401);
+  assert.equal((await publishDraft(saved.id, saved.revision, { origin: 'http://example.invalid' })).status, 403);
+  await evaluate(importedCard + '.querySelector("summary").click()');
+  await button('Publish fabric', importedCard);
+  await until(importedCard + '?.textContent.includes("published")', 'imported fabric is marked published after saving');
+  assert.equal((await publishDraft(saved.id, saved.revision)).status, 409);
+  const [liveImport] = (await liveSearch('XLS-201-IV')).result.items;
+  assert.equal(liveImport.live, true);
+  assert.equal(liveImport.fabric.description, 'Imported linen sample');
+  assert.equal(liveImport.fabric.category, 'Linen');
+  assert.equal(liveImport.fabric.sku, 'XLS-201');
+  assert.equal(liveImport.variant.variantSku, 'XLS-201-IV');
+  assert.equal((await api(publicImportImage, { anonymous: true })).status, 200);
+  await call('Page.navigate', { url: base + '/collections?q=Bulk%20Linen%20reviewed' });
+  const liveCard = 'document.querySelector("[data-testid=swatch-card]")';
+  await until(liveCard + '?.querySelector("img")?.naturalWidth === 64', 'public catalogue card loads the uploaded gallery image');
+  await evaluate(liveCard + '.querySelector("a").click()');
+  const zoom = 'document.querySelector(\'[aria-label="Fabric photograph gallery"] button[tabindex="0"]\')';
+  await until(zoom + ' && !' + zoom + '.disabled', 'public imported product photo is ready');
+  assert.equal(await evaluate('document.querySelector("[data-testid=fabric-sku]").textContent'), 'XLS-201');
+  await evaluate(zoom + '.click()');
+  await until(zoom + '.querySelector("img").parentElement.style.transform.includes("scale(2)")', 'imported fabric zooms to 200%');
+  for (const [purpose, open, close] of [['quote', 'Request a Quote', 'Close quote'], ['swatch', 'Request a Swatch', 'Close swatch enquiry']]) {
+    await button(open);
+    await fill('[name=name]', 'Imported Fabric ' + purpose, dialog);
+    await fill('[name=email]', 'imported.' + purpose + '@example.invalid', dialog);
+    await evaluate(dialog + '.querySelector("[name=consent]").click();' + dialog + '.querySelector("form").requestSubmit()');
+    await until(dialog + '?.querySelector("[role=status]")?.textContent.includes("has been saved")', 'imported fabric ' + purpose);
+    await button(close, dialog);
+  }
+  assert.equal(await db.collection('enquiries').countDocuments({ 'data.selectedFabric.fabricId': saved.id, 'data.selectedFabric.variantSku': 'XLS-201-IV' }), 2);
+  await evaluate('[...document.querySelectorAll("summary")].find(node=>node.textContent==="Visualize this Fabric").click()');
+  await button('Design Curtains With This Fabric');
+  await until(`location.pathname==="/studio" && (${studioConfig})?.main.materialId==="published:main:bulk-linen" && document.querySelector("[data-render-state=ready]")`, 'imported fabric opens in Studio with a compatible preview');
+  assert.equal(await evaluate(`(${studioConfig}).main.variantId`), 'ivory');
+  assert.match(await evaluate('document.querySelector("#studio-main-panel").innerText'), /XLS-201-IV/);
+
+  stage = 'duplicate import updates preserve publication and images until republish';
+  const liveDraft = await drafts.findOne({ _id: saved._id });
+  const replacement = { row: 8, token: randomUUID(), revision: liveDraft.revision,
+    payload: { ...liveDraft.payload, name: 'Republished Bulk Linen', colors: [], images: [] } };
+  assert.equal((await json(await bulk([replacement])))[0].status, 'skipped');
+  assert.equal((await json(await bulk([replacement], true)))[0].status, 'updated');
+  assert.equal((await liveSearch('Republished Bulk Linen')).result.total, 0);
+  assert.equal((await liveSearch('Bulk Linen reviewed')).result.total, 1);
+  const pendingUpdate = await drafts.findOne({ _id: saved._id });
+  assert.deepEqual(pendingUpdate.payload.colors, liveDraft.payload.colors);
+  assert.deepEqual(pendingUpdate.payload.images, liveDraft.payload.images);
+  await json(await publishDraft(saved.id, pendingUpdate.revision));
+  const republished = await drafts.findOne({ _id: saved._id });
+  assert.equal(republished.publicPayload.publishedAt, liveDraft.publicPayload.publishedAt);
+  assert.equal((await liveSearch('Bulk Linen reviewed')).result.total, 0);
+  assert.equal((await liveSearch('Republished Bulk Linen')).result.total, 1);
+  assert.equal((await api(publicImportImage, { anonymous: true })).status, 200);
+  const overlayDraft = await drafts.findOne({ _id: 'fabric:' + firstPublic.id });
+  await json(await publishDraft(firstPublic.id, overlayDraft.revision));
+  const [overlay] = (await liveSearch('Private replacement draft')).result.items;
+  assert.equal(overlay.fabric.id, firstPublic.id);
+  assert.equal(overlay.live, true);
+  const overlayUrl = `/collections/${firstPublic.id}?shade=${overlay.variant.id}&live=1`;
+  assert.match(await (await api(overlayUrl, { anonymous: true })).text(), /Private replacement draft/);
+  const revisedSingle = await drafts.findOne({ _id: single._id });
+  await json(await publishDraft(revisedSingle.id, revisedSingle.revision));
+  assert.equal((await liveSearch('Explicit revision')).result.items[0].fabric.id, revisedSingle.id);
+  await visit('/admin/fabrics');
+
   stage = 'category correction, bulk assignment and private creation';
   const categoryApi = query => api(endpoint + '?action=' + query);
   const create = (name, confirm = true) => api(endpoint + '?action=create-category', { method: 'POST', body: { name, confirm } });
@@ -588,7 +683,7 @@ async function run() {
   await until('document.querySelectorAll("tbody select").length === 4', 'category errors and row dropdowns');
   await until('Array.from(document.querySelectorAll("tbody option")).some(option => option.value === "cotton")', 'available categories');
   await fill('select[aria-label="Category for row 3"]', 'cotton');
-  await until('!document.querySelector("tbody tr:nth-child(2) select") && document.querySelector("tbody tr:nth-child(2)").innerText.includes("Valid")', 'automatic row revalidation');
+  await until('!document.querySelector("tbody tr:nth-child(2) select") && document.querySelector("tbody tr:nth-child(2)").innerText.includes("Will create")', 'automatic row revalidation');
   await button('Deselect All');
   for (const number of [4, 5]) await evaluate('document.querySelector(' + JSON.stringify('input[aria-label="Select row ' + number + '"]') + ').click()');
   const byLabel = text => 'Array.from(document.querySelectorAll("label")).find(label => label.firstChild?.textContent === ' + JSON.stringify(text) + ')';
@@ -603,6 +698,7 @@ async function run() {
   await button('Select All');
   await button('Import Selected Fabrics');
   await until('document.body.innerText.includes("5 imported")', 'corrected rows saved');
+  await button('Done', importDialog);
   const stored = await drafts.find({ id: /^category-/ }).sort({ id: 1 }).toArray();
   assert.deepEqual(stored.map(doc => [doc.payload.categoryId, doc.payload.category]), [
     ['polyester-blends', 'Polyester and blends'], ['cotton', 'Cotton'], ['silk', 'Silk'], ['silk', 'Silk'], ['new-weave', 'New Weave'],
@@ -622,9 +718,10 @@ async function run() {
   const roundTrip = await parseCsvRows(fs.readFileSync(exportCsvPath));
   assert.ok(roundTrip.some(({ payload }) => payload.categoryId === 'unclassified' && payload.category === 'Other curtain fabrics'));
   assert.ok(roundTrip.some(({ payload }) => payload.categoryId === 'new-weave' && payload.category === 'New Weave'));
-  assert.deepEqual(roundTrip.find(({ payload }) => payload.id === 'bulk-linen').payload, saved.payload);
+  assert.deepEqual(roundTrip.find(({ payload }) => payload.id === 'bulk-linen').payload, republished.payload);
   const duplicateFile = await parseCsvRows(Buffer.from('Name,Category,Source\nCategory Stable ID,Linen,demo\nCategory Stable ID,linen,demo'));
-  assert.equal(duplicateFile[0].payload.id, duplicateFile[1].payload.id);
+  assert.notEqual(duplicateFile[0].payload.id, duplicateFile[1].payload.id);
+  assert.ok(duplicateFile.every(row => /^[a-f\d-]{36}$/.test(row.payload.id)));
   for (let offset = 0; offset < roundTrip.length; offset += 15) {
     const batch = roundTrip.slice(offset, offset + 15).map(row => ({ ...row, token: randomUUID() }));
     const checked = await json(await api(endpoint + '?action=validate', { method: 'POST', body: { entries: batch } }));
@@ -640,8 +737,89 @@ async function run() {
     entries: templateRows.map(row => ({ ...row, token: randomUUID() })),
   } }));
   assert.ok(templated.every(row => !row.errors.length));
+
+  stage = 'XLSX export, embedded images and partial updates';
+  const xlsxExport = await api('/api/admin/fabric-export', { method: 'POST', body: { ids: [saved.id], format: 'xlsx' } });
+  assert.equal(xlsxExport.status, 200);
+  const xlsxBytes = Buffer.from(await xlsxExport.arrayBuffer());
+  const exportBook = new Workbook();
+  await exportBook.xlsx.load(xlsxBytes);
+  assert.equal(exportBook.getWorksheet('Image Files').getImages().length, 1);
+  const exportSheet = await json(await parse(xlsxBytes));
+  const columnsExported = exportSheet.headers;
+  assert.ok(columnsExported.includes('Display ID') && columnsExported.includes('Publication Status') && columnsExported.includes('Primary Image'));
+  assert.deepEqual(columnsExported, (await json(await parse(template))).headers);
+  const xlsxRows = mapFabricRows(exportSheet, detectFabricColumns(columnsExported), base, availableCategories);
+  assert.deepEqual(xlsxRows[0].payload, republished.payload);
+  const xlsxEntries = xlsxRows.map(row => ({ ...row, token: randomUUID() }));
+  const [xlsxCheck] = await json(await api(endpoint + '?action=validate', { method: 'POST', body: { entries: xlsxEntries } }));
+  assert.deepEqual(xlsxCheck.errors, []);
+  assert.equal((await json(await bulk([{ ...xlsxEntries[0], revision: xlsxCheck.revision }])))[0].status, 'skipped');
+  assert.equal((await json(await bulk([{ ...xlsxEntries[0], revision: xlsxCheck.revision }], true)))[0].status, 'updated');
+  const afterRoundTrip = await drafts.findOne({ _id: saved._id });
+  assert.deepEqual(afterRoundTrip.payload, republished.payload);
+  const displayColumn = columnsExported.indexOf('Display ID');
+  const displayId = exportSheet.rows[0].cells[displayColumn];
+  assert.match(displayId, /^DCR-FB-\d{4,}$/);
+  assert.equal(exportSheet.rows[0].cells[columnsExported.indexOf('Publication Status')], 'published');
+  const [partialRow] = await parseCsvRows(Buffer.from('Fabric ID,Name,Clear Fields\nbulk-linen,Bulk Linen With A Short Update,weightGsm'));
+  const partialEntry = { ...partialRow, token: randomUUID(), revision: afterRoundTrip.revision };
+  assert.equal((await json(await bulk([partialEntry], true)))[0].status, 'updated');
+  const patched = await drafts.findOne({ _id: saved._id });
+  assert.equal(patched._id, saved._id);
+  assert.equal(patched.payload.name, 'Bulk Linen With A Short Update');
+  assert.equal(patched.payload.weightGsm, undefined);
+  assert.equal(patched.payload.description, republished.payload.description);
+  assert.equal(patched.payload.sku, republished.payload.sku);
+  assert.deepEqual(patched.payload.colors, republished.payload.colors);
+  assert.deepEqual(patched.payload.images, republished.payload.images);
+  assert.equal((await json(await api('/api/admin/drafts?kind=fabric&id=' + saved.id))).displayId, displayId);
+  assert.equal((await liveSearch(displayId)).result.items[0].fabric.name, republished.payload.name);
+
+  stage = 'all detected rows accounted for and all-skipped confirmation';
+  const rowAuditPath = path.join(output, 'row-audit.csv');
+  const duplicateRows = Array.from({ length: 16 }, () => 'bulk-linen,Duplicate row,Linen,demo');
+  fs.writeFileSync(rowAuditPath, ['Fabric ID,Name,Category,Source', ...duplicateRows, 'last-invalid,,,'].join('\n'));
+  await button('Remove file');
+  await upload('input[aria-label="Choose spreadsheet"]', rowAuditPath);
+  await until('document.body.innerText.includes("17 records detected") && document.querySelectorAll("tbody tr").length === 17', 'all 17 spreadsheet rows are visible');
+  await button('Import Selected Fabrics');
+  await until(importDialog + '?.textContent.includes("Total processed17") && ' + importDialog + '?.textContent.includes("Skipped16") && ' + importDialog + '?.textContent.includes("Failed1")', '17 row audit accounts for duplicate and invalid rows');
+  await button('Done', importDialog);
+  await button('Remove file');
+  const skipsPath = path.join(output, 'all-skipped.csv');
+  fs.writeFileSync(skipsPath, ['Fabric ID,Name,Category,Source', ...duplicateRows.slice(0, 2)].join('\n'));
+  await upload('input[aria-label="Choose spreadsheet"]', skipsPath);
+  await until('document.querySelector("tbody")?.innerText.includes("Will skip")', 'duplicate action is shown before saving');
+  await fill('select', 'new', duplicateControl);
+  await until('[...document.querySelectorAll("tbody input")].every(input => input.disabled && !input.checked)', 'import new records only excludes existing IDs');
+  await fill('select', 'skip', duplicateControl);
+  await button('Import Selected Fabrics');
+  await until(importDialog + '?.textContent.includes("No new records imported")', 'all-skipped confirmation');
+  await button('View Fabric Catalogue', importDialog);
+
+  stage = 'an open public page refreshes after publication';
+  await call('Page.navigate', { url: base + '/collections?q=' + encodeURIComponent(displayId) });
+  await until('document.querySelector("[data-testid=swatch-card]")?.textContent.includes("Republished Bulk Linen")', 'display ID search loads current publication');
+  await json(await publishDraft(saved.id, patched.revision));
+  await until('document.querySelector("[data-testid=swatch-card]")?.textContent.includes("Bulk Linen With A Short Update")', 'open public page receives publication without reload');
+  await call('Page.reload');
+  await until('document.querySelector("[data-testid=swatch-card]")?.textContent.includes("Bulk Linen With A Short Update")', 'latest published fabric persists after browser reload');
+  const stopped = new Promise(resolve => server.once('exit', resolve));
+  server.kill();
+  await stopped;
+  await startApplication();
+  assert.equal((await liveSearch(displayId)).result.items[0].fabric.name, 'Bulk Linen With A Short Update');
+  assert.equal((await api(publicImportImage, { anonymous: true })).status, 200);
+  const activeRevision = (await drafts.findOne({ _id: saved._id })).revision;
+  const [deactivateRow] = await parseCsvRows(Buffer.from('Fabric ID,Active\nbulk-linen,false'));
+  assert.equal((await json(await bulk([{ ...deactivateRow, token: randomUUID(), revision: activeRevision }], true)))[0].status, 'updated');
+  assert.equal((await liveSearch(displayId)).result.total, 1);
+  await json(await publishDraft(saved.id, activeRevision + 1));
+  assert.equal((await liveSearch(displayId)).result.total, 0);
+  assert.equal((await api(publicImportImage, { anonymous: true })).status, 404);
   assert.deepEqual(errors, []);
-  console.log('PASS: workbook and CSV templates, row and bulk category correction, private category creation and duplicate protection, CSV download and re-import, uploaded images, partial database failure and retry, manual editing and export.');
+  console.log('PASS: CSV/XLSX round trips, embedded images, immediate admin and open public catalogue refresh, permissions, duplicate updates and field clearing, row accounting, confirmation popup, product zoom, enquiries and Studio handoff.');
 }
 
 run().catch(error => {

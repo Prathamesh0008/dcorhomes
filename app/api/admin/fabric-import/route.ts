@@ -6,6 +6,8 @@ import { failure, HttpError, mutation, privateHeaders } from '@/lib/server/http'
 import { memberJson, requireMemberAdmin } from '@/lib/server/members';
 import { adminFabricCategories, createFabricCategory } from '@/lib/server/fabric-category-drafts';
 import { fabricCsvTemplate } from '@/lib/fabric-csv';
+import { draftImageName } from '@/lib/fabric-images';
+import { attachableFabricImages } from '@/lib/server/fabric-draft-images';
 
 export const runtime = 'nodejs';
 
@@ -63,7 +65,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(category, { status: 201, headers: privateHeaders });
     }
     if (action === 'parse') {
-      return NextResponse.json(await readWorkbook(request, fabricImportLimits().maxBytes), { headers: privateHeaders });
+      const sheet = await readWorkbook(request, fabricImportLimits().maxBytes);
+      if (sheet.images?.length) {
+        const saved = await attachableFabricImages(sheet.images.map(image => draftImageName(image.path)!), actor.id);
+        sheet.images = sheet.images.filter(image => saved.get(draftImageName(image.path)!) !== image.id);
+      }
+      return NextResponse.json(sheet, { headers: privateHeaders });
     }
     if (action === 'report') {
       const { rows } = await memberJson(request, 4_000_000);

@@ -1,6 +1,6 @@
 import 'server-only';
 import { basicFabricErrors } from '@/lib/admin-fabric-form';
-import { imagePaths } from '@/lib/fabric-images';
+import { fabricImagePaths, imagePaths } from '@/lib/fabric-images';
 import { cleanCategoryText, matchFabricCategory, newFabricData } from '@/lib/fabric-import';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { adminFabricCategories } from './fabric-category-drafts';
@@ -22,7 +22,8 @@ export async function prepareFabricPublication(raw: Record<string, unknown>, id:
     payload.categoryId = category?.id || 'unclassified';
   }
   const publish = creating || !!published;
-  const errors = basicFabricErrors(payload, creating || (publish && payload.active !== false));
+  const errors = basicFabricErrors(payload, creating);
+  if (publish && payload.active !== false && !fabricImagePaths(payload).length) errors.images = 'Keep at least one fabric image.';
   if (creating && (typeof payload.description !== 'string' || !payload.description.trim())) {
     errors.description = 'Enter a fabric description.';
   }

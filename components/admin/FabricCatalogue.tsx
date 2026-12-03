@@ -9,13 +9,14 @@ import { AdminPagination, adminPageSize } from './AdminPagination';
 import type { FabricList, FabricListItem as Item } from '@/lib/admin-draft-list';
 import { draftImageName, fabricImagePaths, imagePaths, mapFabricImagePaths } from '@/lib/fabric-images';
 import { uploadFabricImage } from '@/lib/fabric-image-upload';
-import { approvedImagePath, fabricPreviewImage, newFabricData } from '@/lib/fabric-import';
+import { approvedImagePath, fabricPreviewImage, importedFabricShade, newFabricData } from '@/lib/fabric-import';
 import type { FabricImportEditor } from './FabricImport';
 import FabricImages, { type SelectedFabricImage } from './FabricImages';
 import { basicFabricErrors, fabricCover } from '@/lib/admin-fabric-form';
 import { CurtainDisplayId, dialogClass, useCatalogueDialog } from '@/components/design-catalogue/controls';
 import DesignSaveConfirmation, { type SavedDesignPreview } from '@/components/design-catalogue/DesignSaveConfirmation';
 import SavedImageGallery from '@/components/design-catalogue/SavedImageGallery';
+import { fabricCatalogueChanged } from '@/lib/curtains/swatch-query';
 const FabricExportModal = dynamic(() => import('./FabricExportModal'));
 const FabricImport = dynamic(() => import('./FabricImport'), { loading: () => <p role="status">Opening fabric import…</p> });
 const draftUrl = '/api/admin/drafts?kind=fabric';
@@ -33,6 +34,12 @@ const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounde
 const primary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#20372E] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50';
 const title = (key: string) => key.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase());
 const parse = (text: string): RecordData | null => { try { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? value as RecordData : null; } catch { return null; } };
+function notifyPublicCatalogue() {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const channel = new BroadcastChannel(fabricCatalogueChanged);
+  channel.postMessage(true);
+  channel.close();
+}
 function Picture({ record, preview }: { record: RecordData; preview?: string }) {
   const src = preview || fabricPreviewImage(fabricCover(record) || '');
   return <div className="grid aspect-[4/3] w-full place-items-center overflow-hidden bg-[#F5F6F2]">{src
@@ -230,6 +237,7 @@ export default function FabricCatalogue() {
     if (!record || busy || saving.current) return;
     const normalized = importEditing ? mapFabricImagePaths(record, path => approvedImagePath(path, window.location.origin)) as RecordData
       : { ...record, name: typeof record.name === 'string' ? record.name.trim() : record.name };
+    if (importEditing?.duplicate && normalized.id !== importEditing.entry.payload.id) { setMessage('The stable ID of an existing fabric cannot be changed.'); return; }
     if (importEditing && (!importEditing.single || importEditing.duplicate)) {
       Object.values(selectedImages).forEach(image => selectedImageUrls.current.delete(image.preview));
       importEditing.apply(normalized, selectedImages);
@@ -240,12 +248,13 @@ export default function FabricCatalogue() {
     if (editingId && record.id !== editingId) { setMessage('The stable ID of an existing fabric cannot be changed.'); return; }
     if (!importEditing && !editingId && list?.items.some(item => item.id === record.id)) { setMessage('This fabric ID already exists. Use Edit Fabric to update it.'); return; }
     if (!importEditing) {
-      const errors = basicFabricErrors(normalized, !editingId || (live && normalized.active !== false));
+      const errors = basicFabricErrors(normalized, !editingId);
+      if (live && normalized.active !== false && !fabricImagePaths(normalized).length) errors.images = 'Keep at least one fabric image.';
       if (!editingId && (typeof normalized.description !== 'string' || !normalized.description.trim())) errors.description = 'Enter a fabric description.';
       if (Object.keys(errors).length) { showFieldErrors(errors); return; }
     } else {
       if (typeof record.name !== 'string' || record.name.trim().length < 2) { setMessage('Enter a fabric name of at least two characters.'); return; }
-      if (!Array.isArray(record.colors) || !record.colors.length) { setMessage('Add at least one colour shade before saving.'); return; }
+      if ((!Array.isArray(normalized.colors) || !normalized.colors.length) && !importedFabricShade(normalized)) { setMessage('Add a colour shade, or provide a fabric SKU and image to generate one.'); return; }
       if (normalized.source === 'supplier' && !normalized.sku) { setMessage('Supplier records require an actual SKU.'); return; }
     }
     saving.current = true;
@@ -258,7 +267,7 @@ export default function FabricCatalogue() {
       const response = await fetch('/api/admin/drafts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         kind: 'fabric', id: record.id, name: normalized.name, payload: normalized,
         revision: importEditing && record.id !== importEditing.entry.payload.id ? 0 : revision,
-        ...(importEditing ? { fabricImport: { row: importEditing.entry.row, token: importEditing.entry.token, update: false } } : { editor: 'basic' }),
+        ...(importEditing ? { fabricImport: { row: importEditing.entry.row, token: importEditing.entry.token, update: false, clear: importEditing.entry.clear } } : { editor: 'basic' }),
       }) });
       const data = await response.json();
       if (!response.ok) {
@@ -280,6 +289,7 @@ export default function FabricCatalogue() {
         return;
       }
       const item: Item = data.item;
+      notifyPublicCatalogue();
       const savedText = JSON.stringify(data.payload, null, 2);
       setJson(savedText); setInitial(savedText); setEditingId(item.id); setRevision(item.revision); setDisplayId(item.displayId);
       setFieldErrors({});
@@ -299,6 +309,23 @@ export default function FabricCatalogue() {
     try { const response = await fetch('/api/admin/drafts', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'fabric', id: item.id, revision: item.revision }) }); const data = await response.json(); if (!response.ok) throw Error(data.error || 'Unable to remove draft.'); await reload(); setMessage('Draft removed. Published records are preserved.'); }
     catch (e) { setMessage(e instanceof Error ? e.message : 'Unable to remove draft.'); } finally { setBusy(false); }
   }
+  async function publish(item: Item) {
+    if (saving.current || !window.confirm(`Publish ${item.name} to the public Fabrics page?`)) return;
+    saving.current = true;
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch('/api/admin/drafts', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'fabric', id: item.id, revision: item.revision }) });
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || 'Unable to publish fabric.');
+      notifyPublicCatalogue();
+      setMessage('Fabric published successfully.');
+      try { await reload(); }
+      catch { setMessage('Fabric published. Use Reload records to refresh the catalogue.'); }
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to publish fabric.'); }
+    finally { saving.current = false; setBusy(false); }
+  }
   const categories = useMemo(() => [...new Set(list?.items.map(item => String(item.record.category || '')).filter(Boolean))].sort(), [list]);
   const draftCount = useMemo(() => list?.items.filter(item => item.status === 'draft').length, [list]);
   const visible = useMemo(() => {
@@ -310,7 +337,7 @@ export default function FabricCatalogue() {
   const activePage = Math.min(page, pages);
   const pageItems = visible.slice((activePage - 1) * adminPageSize, activePage * adminPageSize);
   function field(key: string) {
-    const rule = fields[key], value = record?.[key], required = schema.items.required.includes(key) || record?.source === 'supplier' && (key === 'sku' || key === 'categoryId'), readOnly = !!editingId && (key === 'id' || key === 'slug');
+    const rule = fields[key], value = record?.[key], required = schema.items.required.includes(key) || record?.source === 'supplier' && (key === 'sku' || key === 'categoryId'), readOnly = !!(editingId || importEditing?.duplicate) && (key === 'id' || key === 'slug');
     if (!rule || !record) return null;
     if (key === 'colors' || key === 'customProperties') return null;
     const invalid = Boolean(fieldErrors[key]);
@@ -361,7 +388,7 @@ export default function FabricCatalogue() {
   function changeCustom(index: number, key: string, value: string) {
     update('customProperties', custom.map((entry, i) => i === index ? { ...entry, [key]: value } : entry));
   }
-  return <div className="min-w-0 space-y-6 text-[#20372E]"><div className="flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-[10px] uppercase tracking-[.22em] text-[#738377]">Administration</p><h1 className="text-3xl font-medium tracking-tight">Fabric Catalogue</h1><p className="mt-2 text-sm text-[#738377]">Manage private fabric drafts and prepare catalogue changes for review.</p></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={exporting || busy} onClick={() => void exportAll()}><Download size={16}/>{exporting ? "Exporting…" : "Export catalogue"}</button><button type="button" className={secondary} onClick={() => setExportOpen(true)}>Export selected</button><a className={secondary} download href="/api/admin/fabric-export?format=csv"><Download size={16}/>Export CSV</a><button type="button" disabled={busy || loading || refreshing} className={secondary} onClick={() => { setRefreshing(true); void reload().then(() => setMessage('Records reloaded.')).catch(e => setMessage(e.message)).finally(() => setRefreshing(false)); }}><RefreshCw size={16}/>Reload records</button><button type="button" className={secondary} disabled={busy || importOpen} onClick={openImport}><FileSpreadsheet size={16}/>Import Excel</button><button type="button" className={primary} disabled={busy || importOpen} onClick={() => void open()}><Plus size={16}/>Add Fabric</button></div></div>
+  return <div className="min-w-0 space-y-6 text-[#20372E]"><div className="flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-[10px] uppercase tracking-[.22em] text-[#738377]">Administration</p><h1 className="text-3xl font-medium tracking-tight">Fabric Catalogue</h1><p className="mt-2 text-sm text-[#738377]">Manage private fabric drafts and prepare catalogue changes for review.</p></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={exporting || busy} onClick={() => void exportAll()}><Download size={16}/>{exporting ? "Exporting…" : "Export catalogue"}</button><button type="button" className={secondary} onClick={() => setExportOpen(true)}>Export selected</button><a className={secondary} download href="/api/admin/fabric-export?format=csv"><Download size={16}/>Export CSV</a><a className={secondary} download href="/api/admin/fabric-export?format=xlsx"><Download size={16}/>Export Excel</a><button type="button" disabled={busy || loading || refreshing} className={secondary} onClick={() => { setRefreshing(true); void reload().then(() => setMessage('Records reloaded.')).catch(e => setMessage(e.message)).finally(() => setRefreshing(false)); }}><RefreshCw size={16}/>Reload records</button><button type="button" className={secondary} disabled={busy || importOpen} onClick={openImport}><FileSpreadsheet size={16}/>Import Excel</button><button type="button" className={primary} disabled={busy || importOpen} onClick={() => void open()}><Plus size={16}/>Add Fabric</button></div></div>
   {exportOpen && <FabricExportModal currentId={editing ? editingId : ''} close={() => setExportOpen(false)}/>}
   {message && <p role="status" className="rounded-lg border border-[#DFE4DA] bg-white p-3 text-sm">{message}</p>}
   {importOpen && <div hidden={editing}><FabricImport close={() => setImportOpen(false)} edit={editImport} refresh={refreshImportedRecords}/></div>}
@@ -406,6 +433,7 @@ export default function FabricCatalogue() {
                 <div className="min-w-0">
                   <h2 className="m-0 truncate font-medium" title={item.name}>{item.name}</h2>
                   <CurtainDisplayId value={item.displayId}/>
+                  <p className="mt-1 truncate text-xs text-[#738377]" title={item.id}>{item.id}</p>
                   <p className="mt-1 truncate text-xs text-[#738377]" title={item.record.category}>{item.record.category || 'Unclassified'}</p>
                 </div>
                 <span className="shrink-0 rounded-md bg-[#E8F0E3] px-2 py-1 text-xs capitalize">{item.status}</span>
@@ -418,6 +446,7 @@ export default function FabricCatalogue() {
                   <div className="absolute right-0 z-10 w-44 rounded-lg border border-[#DFE4DA] bg-white p-1 shadow-lg">
                     <button type="button" className="min-h-11 w-full whitespace-nowrap px-3 text-left text-sm" disabled={busy || refreshing} onClick={() => void open(item)}>Edit Fabric</button>
                     <button type="button" className="min-h-11 w-full px-3 text-left text-sm" disabled={busy || refreshing} onClick={() => void openPreview(item)}>Preview</button>
+                    {item.canPublish && <button type="button" disabled={busy || refreshing} className="min-h-11 w-full px-3 text-left text-sm" onClick={() => void publish(item)}>{item.status === 'published' ? 'Publish changes' : 'Publish fabric'}</button>}
                     {item.revision > 0 && item.status === 'draft' && <button type="button" disabled={busy || refreshing} className="min-h-11 w-full px-3 text-left text-sm text-[#99463b]" onClick={() => void remove(item)}>Delete draft</button>}
                   </div>
                 </details>

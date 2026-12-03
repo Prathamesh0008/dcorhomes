@@ -2,14 +2,13 @@ import { fabricColumns, type FabricData, type FabricSheet } from './fabric-impor
 
 const encodingHeader = 'Dcorhome CSV Text Encoding';
 const encodingVersion = 'apostrophe-v1';
-const protect = /^[\s]*[=+\-@]|^[\t\r\n]|^'/u;
-const columns = fabricColumns.filter(column => !column.key.includes('.'));
+const protect = /^[\s]*[=+\-@]|^[\t\r\n]|^'|^0\d+$/u;
 const quote = (value: string) => '"' + value.replaceAll('"', '""') + '"';
 
 export function fabricCsv(records: readonly FabricData[]) {
   return '\uFEFF' + [
-    [...columns.map(column => column.key === 'category' ? 'Category Name' : column.label), encodingHeader],
-    ...records.map(record => [...columns.map(({ key }) => {
+    [...fabricColumns.map(column => column.label), encodingHeader],
+    ...records.map(record => [...fabricColumns.map(({ key }) => {
       const value = record[key];
       const text = value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
       return protect.test(text) ? "'" + text : text;
@@ -23,8 +22,8 @@ export function decodeFabricCsv(sheet: FabricSheet): FabricSheet {
   return {
     preserveText: true,
     headers: sheet.headers.filter((_, i) => i !== index),
-    rows: sheet.rows.map(({ row, cells }) => ({
-      row,
+    rows: sheet.rows.map(({ cells, ...row }) => ({
+      ...row,
       cells: cells.filter((_, i) => i !== index).map(cell =>
         typeof cell === 'string' && cell.startsWith("'") && protect.test(cell.slice(1)) ? cell.slice(1) : cell),
     })),

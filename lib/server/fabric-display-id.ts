@@ -32,3 +32,9 @@ export async function fabricDisplayIds(ids: string[]) {
 export async function fabricDisplayId(id: string) {
   return (await fabricDisplayIds([id])).get(id)!;
 }
+
+export async function readFabricDisplayIds(ids: string[]) {
+  const collection = (await mongoDatabase()).collection<{ _id: string; displayId: string }>('fabric_display_ids');
+  const rows = await collection.find({ _id: { $in: ids } }).toArray();
+  return new Map(rows.map(row => [row._id, row.displayId]));
+}

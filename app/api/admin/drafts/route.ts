@@ -2,13 +2,14 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { requireMemberAdmin, memberJson } from '@/lib/server/members';
 import { draftCollection, draftKind, draftList, draftRecord, fabricListItem, validateDraft } from '@/lib/server/admin-drafts';
 import { fabricDisplayId } from '@/lib/server/fabric-display-id';
 import { manualFabricErrors, normalizeManualFabric } from '@/lib/admin-fabric-form';
 import { allFabricRecords } from '@/lib/server/fabric-records';
 import { failure, HttpError, privateHeaders } from '@/lib/server/http';
-import { draftImageName, exportFabricImagePaths } from '@/lib/fabric-images';
+import { draftImageName, exportFabricImagePaths, fabricImagePaths } from '@/lib/fabric-images';
 import { draftImageForSaving, reconcileFabricImages, withFabricImageTransaction } from '@/lib/server/fabric-draft-images';
 import { writeFabricDrafts } from '@/lib/server/fabric-draft-write';
 import { importEntries, saveFabricImport } from '@/lib/server/fabric-import';
@@ -56,7 +57,7 @@ export async function POST(request: NextRequest) {
     if (designPreview && input.kind !== 'design') throw new HttpError(400, 'Choose curtain designs.');
     if (input.kind === 'fabric' && input.fabricImport && typeof input.fabricImport === 'object') {
       const entry = input.fabricImport as Record<string, unknown>;
-      const [result] = await saveFabricImport(importEntries([{ row: entry.row, token: entry.token, payload: input.payload, revision: input.revision }]), actor.id, entry.update === true);
+      const [result] = await saveFabricImport(importEntries([{ row: entry.row, token: entry.token, payload: input.payload, revision: input.revision, clear: entry.clear }]), actor.id, entry.update === true);
       if (result.status === 'failed' || result.status === 'skipped') throw new HttpError(409, result.message);
       return NextResponse.json({ success: true, result }, { headers: privateHeaders });
     }
@@ -73,7 +74,8 @@ export async function POST(request: NextRequest) {
       const prior = await (await draftCollection()).findOne({ _id: 'fabric:' + input.id }, { projection: { revision: 1, payload: 1, publicPayload: 1 } });
       if ((prior?.revision || 0) !== input.revision) throw new HttpError(409, 'This fabric has changed. Reload before saving.');
       const existing = (prior?.payload as FabricRecord | undefined) ?? (await allFabricRecords()).find(fabric => fabric.id === input.id);
-      const prepared = await prepareFabricPublication(input.payload as Record<string, unknown>, input.id, existing, prior?.publicPayload);
+      const published = prior && isDeepStrictEqual(prior.payload, prior.publicPayload) ? prior.publicPayload : undefined;
+      const prepared = await prepareFabricPublication(input.payload as Record<string, unknown>, input.id, existing, published);
       if (Object.keys(prepared.errors).length) {
         return NextResponse.json({ error: Object.values(prepared.errors)[0], fields: prepared.errors }, { status: 400, headers: privateHeaders });
       }
@@ -130,6 +132,30 @@ export async function POST(request: NextRequest) {
     if (gallery.length || previous?.gallery?.length) await withFabricImageTransaction(writeDesign);
     else await writeDesign();
     return NextResponse.json({ success: true, id: data.id, displayId, revision, published }, { headers: privateHeaders });
+  } catch (error) { return failure(error); }
+}
+export async function PATCH(request: NextRequest) {
+  try {
+    const actor = await requireMemberAdmin();
+    const { kind, id, revision } = await memberJson(request, 2048);
+    if (kind !== 'fabric' || typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{1,59}$/.test(id) ||
+        typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
+      throw new HttpError(400, 'Choose a saved fabric before publishing.');
+    }
+    const draft = await (await draftCollection()).findOne({ _id: 'fabric:' + id, revision });
+    if (!draft) throw new HttpError(409, 'This fabric has changed. Reload before publishing.');
+    const { payload } = await validateDraft({ kind, id, name: draft.name, payload: draft.payload });
+    const fabric = payload as FabricRecord;
+    if (fabric.active === false && !draft.publicPayload && !(await allFabricRecords()).some(record => record.id === id)) {
+      throw new HttpError(400, 'Activate this draft before publishing.');
+    }
+    if (fabric.active !== false && !fabricImagePaths({ images: fabric.images, colors: fabric.colors.filter(shade => shade.active !== false) }).length) {
+      throw new HttpError(400, 'Add a fabric image or a shade photo before publishing.');
+    }
+    fabric.publishedAt = draft.publicPayload?.publishedAt || new Date().toISOString();
+    await fabricDisplayId(id);
+    await withFabricImageTransaction(session => writeFabricDrafts([{ payload: fabric, revision, publish: true }], actor.id, session));
+    return NextResponse.json({ success: true }, { headers: privateHeaders });
   } catch (error) { return failure(error); }
 }
 export async function DELETE(request: NextRequest) {

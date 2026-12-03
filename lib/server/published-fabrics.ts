@@ -9,7 +9,8 @@ import { savedFabricImage } from './fabric-draft-images';
 import { HttpError } from './http';
 import { mongoConfigured } from './mongodb';
 
-const active = { kind: 'fabric', 'publicPayload.name': { $exists: true }, 'publicPayload.active': { $ne: false } } as const;
+const published = { kind: 'fabric', 'publicPayload.name': { $exists: true } } as const;
+const active = { ...published, 'publicPayload.active': { $ne: false } } as const;
 const projection = { publicPayload: 1 } as const;
 
 function publicRecord(record: FabricRecord): FabricRecord {
@@ -27,7 +28,7 @@ export function liveFabricCategory(record: FabricRecord): FabricCategory {
 export async function publishedFabrics() {
   if (!mongoConfigured()) return [];
   try {
-    const rows = await (await draftCollection()).find(active, { projection }).toArray();
+    const rows = await (await draftCollection()).find(published, { projection }).toArray();
     return rows.map(row => publicRecord(row.publicPayload!));
   } catch {
     return [];

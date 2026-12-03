@@ -6,6 +6,7 @@ export type FabricListItem = {
   record: { category?: string; description?: string; images?: string[] };
   revision: number;
   status: 'draft' | 'published';
+  canPublish?: boolean;
 };
 
 export type DesignListItem = {

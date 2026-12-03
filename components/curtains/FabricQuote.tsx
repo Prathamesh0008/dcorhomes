@@ -3,7 +3,7 @@ import { useId,useRef,useState } from 'react';
 import Link from 'next/link';
 import type { FabricRecord,FabricVariant } from '@/lib/curtains/catalogue';
 import { enquiryAttempt, enquiryReceipt, type EnquiryAttempt } from '@/lib/enquiry-submission';
-export default function FabricQuote({fabric,variant,primary=false,purpose='quote'}:{fabric:FabricRecord;variant:FabricVariant|undefined;primary?:boolean;purpose?:'quote'|'swatch'}){
+export default function FabricQuote({fabric,variant,published,primary=false,purpose='quote'}:{fabric:FabricRecord;variant:FabricVariant|undefined;published?:boolean;primary?:boolean;purpose?:'quote'|'swatch'}){
  const titleId=useId(),swatch=purpose==='swatch',dialog=useRef<HTMLDialogElement>(null),lock=useRef(false),submission=useRef<EnquiryAttempt | null>(null);
  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[done,setDone]=useState(false);
  const input='mt-2 min-h-11 w-full border border-solid border-[#c6c9c0] bg-paper px-3 text-[13px]';
@@ -12,7 +12,7 @@ export default function FabricQuote({fabric,variant,primary=false,purpose='quote
   if(lock.current)return;lock.current=true;setBusy(true);setStatus('');
   try{
    const fields=Object.fromEntries(new FormData(form));
-   submission.current=enquiryAttempt(submission.current,{...fields,consent:fields.consent==='on',catalogueFabricId:fabric.id,variantId:variant?.id||'',interest:fabric.name,requestPurpose:purpose,enquiryType:swatch?'Curtain Fabric Enquiry':'Request a Quotation'});
+   submission.current=enquiryAttempt(submission.current,{...fields,consent:fields.consent==='on',catalogueFabricId:fabric.id,...(published?{publishedFabric:true}:{}),variantId:variant?.id||'',interest:fabric.name,requestPurpose:purpose,enquiryType:swatch?'Curtain Fabric Enquiry':'Request a Quotation'});
    const response=await fetch('/api/enquiries',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':submission.current.id},body:submission.current.body});
    const result=await response.json().catch(()=>({}));if(!response.ok)throw Error(result.error||'Your enquiry could not be saved. Please try again.');
    const receipt=enquiryReceipt(result);setDone(true);submission.current=null;setStatus(receipt);

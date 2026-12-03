@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import type { FabricCategory } from '@/lib/curtains/categories';
-import { facetKeys,numericKeys,swatchHref,swatchParams,type SwatchQuery,type SwatchResult } from '@/lib/curtains/swatch-query';
+import { fabricCatalogueChanged,facetKeys,numericKeys,swatchHref,swatchParams,type SwatchQuery,type SwatchResult } from '@/lib/curtains/swatch-query';
 import Container from '@/components/ui/Container';
 import SwatchFilters,{facetLabels} from './SwatchFilters';
 import FabricSwatchGrid from './FabricSwatchGrid';
@@ -20,7 +20,7 @@ export default function CatalogueBrowser({result:repositoryResult,query,categori
  useEffect(()=>{
   let request:AbortController|undefined;
   async function refresh(){
-   request?.abort();
+   if(request)return;
    const current=new AbortController();
    request=current;
    try{
@@ -29,10 +29,15 @@ export default function CatalogueBrowser({result:repositoryResult,query,categori
     const {result,categories}=await response.json();
     if(!current.signal.aborted)setLive({key:queryKey,result,categories});
    }catch{/* Repository results remain available. */}
+   finally{if(request===current)request=undefined;}
   }
   void refresh();
   window.addEventListener('focus',refresh);
-  return()=>{request?.abort();window.removeEventListener('focus',refresh);};
+  const channel=typeof BroadcastChannel==='undefined'?undefined:new BroadcastChannel(fabricCatalogueChanged);
+  channel?.addEventListener('message',refresh);
+  document.addEventListener('visibilitychange',refresh);
+  const poll=window.setInterval(refresh,15000);
+  return()=>{request?.abort();window.clearInterval(poll);channel?.close();window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
  },[queryKey]);
  useEffect(()=>{draft.current=query;setFilters(query);},[query]);useEffect(()=>()=>{if(timer.current)clearTimeout(timer.current);},[]);
  function change(next:SwatchQuery){const slow=next.q!==draft.current.q||numericKeys.some(k=>next[k]!==draft.current[k]);draft.current=next;setFilters(next);if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>start(()=>router.push(swatchHref(next),{scroll:false})),slow?350:0);}

@@ -1,10 +1,17 @@
 import 'server-only';
 import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { Workbook, type Cell, type Worksheet } from 'exceljs';
 import { catalogueCategories } from '@/data/catalogue';
-import { fabricColumns, fabricImportDefaults, type FabricSheet, type SheetCell } from '@/lib/fabric-import';
+import { fabricColumns, fabricIdPattern, fabricImportDefaults, fabricRecordBytes, type FabricData, type FabricSheet, type SheetCell } from '@/lib/fabric-import';
 import { HttpError } from './http';
 import { decodeFabricCsv } from '@/lib/fabric-csv';
+import { draftImageName } from '@/lib/fabric-images';
+
+const catalogueWorkbook = 'Dcorhome Fabric Catalogue';
+const imageSheetName = 'Image Files';
+const textSheetName = 'Long Fields';
+const textPartSize = 30000;
 
 type ZipEntry = { fileName: string; uncompressedSize: number; isEncrypted(): boolean };
 type Zip = { entryCount: number; eachEntry(): AsyncIterable<ZipEntry>; openReadStreamPromise(entry: ZipEntry): Promise<Readable>; close(): void };
@@ -55,7 +62,8 @@ function valueOf(cell: Cell): SheetCell {
   if (value == null) return null;
   if (typeof value === 'object' && ('formula' in value || 'sharedFormula' in value)) return { formula: true };
   if (value instanceof Date) return value.toISOString();
-  if (typeof value === 'boolean' || typeof value === 'number') return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && /^0{2,60}$/.test(cell.numFmt)) return String(value).padStart(cell.numFmt.length, '0');
+  if (typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value;
   if (typeof value === 'object' && 'hyperlink' in value) return value.hyperlink.trim();
   return cell.text.trim();
 }
@@ -72,7 +80,7 @@ function readSheet(worksheet: Worksheet, rowLimit: number, csv: boolean): Fabric
     if (!cells.some(value => typeof value === 'string' ? value.trim() : value !== null)) return;
     for (const value of cells) {
       if (typeof value !== 'string') continue;
-      if (value.length > 32767) throw new HttpError(413, 'A cell exceeds Excel’s 32,767 character limit.');
+      if (value.length > (csv ? 64000 : 32767)) throw new HttpError(413, 'A spreadsheet field exceeds the supported text limit.');
       textSize += value.length;
     }
     if (textSize > 4_000_000) throw new HttpError(413, 'There is too much text in the fabric worksheet.');
@@ -84,7 +92,7 @@ function readSheet(worksheet: Worksheet, rowLimit: number, csv: boolean): Fabric
     }
     while (result.headers.length < cells.length) result.headers.push('Column ' + (result.headers.length + 1));
     if (result.rows.length >= rowLimit) throw new HttpError(413, 'This import accepts up to ' + rowLimit + ' fabric records.');
-    result.rows.push({ row: rowNumber, cells });
+    result.rows.push({ row: rowNumber, cells, generatedId: randomUUID() });
   });
   if (!result.rows.length) throw new HttpError(400, 'Add column headers and at least one fabric row.');
   return result;
@@ -96,7 +104,7 @@ export async function parseFabricWorkbook(bytes: Buffer, extension: string) {
     if (extension === 'xlsx') {
       await checkArchive(bytes);
       await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0], {
-        ignoreNodes: ['dataValidations', 'conditionalFormatting', 'drawing', 'picture', 'extLst'],
+        ignoreNodes: ['dataValidations', 'conditionalFormatting', 'extLst'],
       });
     } else {
       const csv = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -106,7 +114,45 @@ export async function parseFabricWorkbook(bytes: Buffer, extension: string) {
     const worksheet = workbook.getWorksheet('Fabrics') || workbook.worksheets.find(sheet => sheet.state === 'visible');
     if (!worksheet) throw new HttpError(400, 'This file has no visible fabric worksheet.');
     const sheet = readSheet(worksheet, fabricImportLimits().rows, extension === 'csv');
-    return extension === 'csv' ? decodeFabricCsv(sheet) : sheet;
+    if (extension === 'csv') return decodeFabricCsv(sheet);
+    if (workbook.creator === catalogueWorkbook) {
+      sheet.preserveText = true;
+      const continued = workbook.getWorksheet(textSheetName);
+      if (continued) {
+        const idColumn = sheet.headers.indexOf('Fabric ID');
+        const rows = new Map(sheet.rows.map(row => [row.cells[idColumn], row]));
+        const columns = new Map(fabricColumns.map(column => [column.key, sheet.headers.indexOf(column.label)]));
+        continued.eachRow((entry, row) => {
+          if (row === 1) return;
+          const target = rows.get(entry.getCell(1).text), index = columns.get(entry.getCell(2).text);
+          if (!target || index === undefined || index < 0 || target.cells[index]) return;
+          const parts = [3, 4, 5].map(column => entry.getCell(column).value);
+          if (parts.some(part => part != null && typeof part !== 'string')) throw new HttpError(400, 'Long Fields must contain plain text.');
+          const value = parts.join('');
+          if (value.length > fabricRecordBytes) throw new HttpError(413, 'A long fabric field exceeds the supported size.');
+          target.cells[index] = value;
+        });
+      }
+    }
+    const indexed = workbook.getWorksheet(imageSheetName);
+    if (indexed?.getCell('A1').text === 'Fabric ID' && indexed.getCell('B1').text === 'Image Reference') {
+      const images: NonNullable<FabricSheet['images']> = [];
+      let bytes = 0;
+      for (const embedded of indexed.getImages()) {
+        const { nativeCol, nativeRow } = embedded.range.tl;
+        if (nativeCol !== 2 || nativeRow < 1) continue;
+        const id = indexed.getCell(nativeRow + 1, 1).text, path = indexed.getCell(nativeRow + 1, 2).text;
+        if (!fabricIdPattern.test(id) || !draftImageName(path) || images.some(image => image.id === id && image.path === path)) continue;
+        const asset = workbook.getImage(Number(embedded.imageId));
+        if (!asset?.buffer || !['jpeg', 'png'].includes(asset.extension)) continue;
+        const buffer = Buffer.from(asset.buffer);
+        bytes += buffer.length;
+        if (images.length === 100 || bytes > 2_500_000) throw new HttpError(413, 'The workbook contains too many embedded fabric images. Import smaller groups.');
+        images.push({ id, path, type: 'image/' + asset.extension, data: buffer.toString('base64') });
+      }
+      if (images.length) sheet.images = images;
+    }
+    return sheet;
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(400, 'The spreadsheet could not be read. Save it as a valid .xlsx file or UTF-8 CSV and try again.');
@@ -130,7 +176,9 @@ const sample: Record<string, string> = {
 };
 
 function columnNote(key: string, rule: (typeof fabricColumns)[number]['rule']) {
-  if (key === 'id') return ['Optional', 'Stable lowercase letters, digits and hyphens (2–60 characters). Generated from Name if blank.'];
+  if (key === 'id') return ['Optional for new fabrics', 'Use an existing Fabric ID to update a record. A blank ID creates a new unique ID.'];
+  if (key === 'displayId' || key === 'publicationStatus') return ['Read-only', 'Shown in exports. Imports preserve the existing display ID and save privately.'];
+  if (key === 'clearFields') return ['Optional on updates', 'List optional field names separated by semicolons, e.g. brand; weightGsm. Blank cells preserve existing values.'];
   if (key === 'name') return ['Required', 'Fabric name, 2–100 characters.'];
   if (key === 'category' || key === 'categoryId') return ['Required together or resolved', 'Supply a valid Category ID or an exact existing Category name.'];
   if (key === 'sku' || key === 'colors.variantSku') return ['For supplier records', 'Use the verified fabric or shade SKU.'];
@@ -153,7 +201,7 @@ function columnNote(key: string, rule: (typeof fabricColumns)[number]['rule']) {
 export async function fabricWorkbookTemplate() {
   const workbook = new Workbook();
   const fabrics = workbook.addWorksheet('Fabrics');
-  fabrics.columns = fabricColumns.map(({ label, key }) => ({ header: label, key, width: 24 }));
+  fabrics.columns = workbookColumns();
   fabrics.addRow(sample);
   styleHeader(fabrics);
   const help = workbook.addWorksheet('Instructions');
@@ -163,7 +211,7 @@ export async function fabricWorkbookTemplate() {
     ['IDs with leading zeroes', 'Enter as text', 'Use Excel’s Text cell format for Fabric ID, shade codes and SKUs that include leading zeroes.'],
     ['Existing categories', 'Choose a current category', catalogueCategories.map(category => category.name + ' (' + category.id + ')').join('; ')],
     ['Image uploads', 'Optional', 'JPG, PNG or WebP, up to 5 MB each. Name images using the fabric ID, e.g. example-linen.jpg or example-linen__detail.jpg. Filenames in the Images column can also be matched during upload.'],
-    ['Drafts', 'Private', 'Import saves drafts into Administration. Review and export drafts using the existing publishing workflow.'],
+    ['Drafts', 'Private', 'Import saves private drafts. Use the Fabric Catalogue action menu to publish them.'],
     ...fabricColumns.map(({ label, key, rule }) => [label, ...columnNote(key, rule)]),
     ...Object.entries(fabricColumns.find(column => column.key === 'customProperties')?.rule.items?.properties || {})
       .map(([key]) => ['Custom Properties JSON · ' + key, 'Required per property', 'Text, e.g. [{"label":"Origin","value":"India"}].']),
@@ -174,6 +222,60 @@ export async function fabricWorkbookTemplate() {
   help.getRow(4).height = 55;
   help.getRow(5).height = 46;
   styleHeader(help);
+  return workbook.xlsx.writeBuffer();
+}
+
+function workbookColumns() {
+  return fabricColumns.map(({ label, key, rule }) => ({ header: label, key, width: key === 'description' ? 40 : 24,
+    style: rule.type === 'string' ? { numFmt: '@' } : undefined }));
+}
+
+function splitWorkbookText(value: string) {
+  const parts = [];
+  for (let start = 0; start < value.length;) {
+    let end = Math.min(start + textPartSize, value.length);
+    if (end < value.length && /[\uD800-\uDBFF]/.test(value[end - 1])) end--;
+    parts.push(value.slice(start, end));
+    start = end;
+  }
+  return parts;
+}
+
+export async function fabricWorkbook(records: FabricData[], assets: { id: string; path: string; extension: 'jpeg' | 'png'; bytes: Buffer }[]) {
+  const workbook = new Workbook();
+  workbook.creator = catalogueWorkbook;
+  const sheet = workbook.addWorksheet('Fabrics');
+  sheet.columns = workbookColumns();
+  const continued: string[][] = [];
+  for (const record of records) {
+    const row: FabricData = {};
+    for (const [key, value] of Object.entries(record)) {
+      const cell = value && typeof value === 'object' ? JSON.stringify(value) : value;
+      if (typeof cell === 'string' && cell.length > textPartSize) {
+        if (cell.length > fabricRecordBytes) throw new HttpError(413, 'A long fabric field exceeds the supported size.');
+        continued.push([String(record.id), key, ...splitWorkbookText(cell)]);
+      } else row[key] = cell;
+    }
+    sheet.addRow(row);
+  }
+  styleHeader(sheet);
+  if (continued.length) {
+    const longFields = workbook.addWorksheet(textSheetName);
+    longFields.columns = ['Fabric ID', 'Field', 'Part 1', 'Part 2', 'Part 3'].map(header => ({ header, style: { numFmt: '@' }, width: 28 }));
+    longFields.addRows(continued);
+    styleHeader(longFields);
+  }
+  if (assets.length) {
+    const images = workbook.addWorksheet(imageSheetName);
+    images.columns = [{ header: 'Fabric ID', width: 38 }, { header: 'Image Reference', width: 72 }, { header: 'Image', width: 17 }];
+    for (const asset of assets) {
+      const row = images.addRow([asset.id, asset.path]);
+      row.height = 58;
+      const id = workbook.addImage({ extension: asset.extension, buffer: asset.bytes as unknown as Parameters<typeof workbook.addImage>[0]['buffer'] });
+      images.addImage(id, { tl: { col: 2, row: row.number - 1 }, ext: { width: 96, height: 72 } });
+    }
+    styleHeader(images);
+  }
   return workbook.xlsx.writeBuffer();
 }
 

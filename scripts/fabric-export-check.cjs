@@ -2,6 +2,10 @@ const assert = require('node:assert/strict');
 require('./auth-loader.cjs');
 const { prepareFabricExport } = require('../lib/server/fabric-export.ts');
 const { validateFabricRecord } = require('../lib/server/fabric-records.ts');
+const { fabricWorkbook, parseFabricWorkbook } = require('../lib/server/fabric-import-workbook.ts');
+const { fabricCsv } = require('../lib/fabric-csv.ts');
+const { mapFabricRows, detectFabricColumns } = require('../lib/fabric-import.ts');
+const { Workbook } = require('exceljs');
 const records = require('../data/catalogue/fabrics.json');
 (async () => {
   assert.ok(records.length >= 2);
@@ -27,5 +31,35 @@ const records = require('../data/catalogue/fabrics.json');
   assert.equal(reviewed.images[0], reviewPath);
   assert.equal(reviewed.colors[0].textureImage, reviewPath);
   assert.equal(draft.images[0], draftPath);
-  console.log('PASS: complete catalogue and partial package preserve records; empty, duplicate, missing and invalid selections rejected.');
+  const row = { ...draft, id: '0007', slug: '0007', sku: '00053', description: '  Test "description", two lines\nwith Unicode: crème.  ', displayId: 'DCR-FB-0014', publicationStatus: 'draft' };
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jg4sAAAAASUVORK5CYII=', 'base64');
+  const xlsx = await fabricWorkbook([row], [{ id: row.id, path: draftPath, extension: 'png', bytes: image }]);
+  for (const [format, bytes] of [['csv', fabricCsv([row])], ['xlsx', xlsx]]) {
+    const sheet = await parseFabricWorkbook(Buffer.from(bytes), format);
+    const [mapped] = mapFabricRows(sheet, detectFabricColumns(sheet.headers), '');
+    assert.equal(mapped.payload.id, row.id);
+    assert.equal(mapped.payload.slug, row.slug);
+    assert.equal(mapped.payload.sku, row.sku);
+    assert.equal(mapped.payload.description, row.description);
+    assert.deepEqual(mapped.payload.images, row.images);
+    assert.deepEqual(mapped.payload.colors, row.colors);
+    assert.equal(mapped.payload.displayId, undefined);
+    if (format === 'xlsx') assert.deepEqual(sheet.images, [{ id: row.id, path: draftPath, type: 'image/png', data: image.toString('base64') }]);
+  }
+  const audit = new Workbook(), sheet = audit.addWorksheet('Fabrics');
+  sheet.addRow(['Fabric ID', 'Fabric Name']);
+  for (let index = 1; index <= 16; index++) {
+    const row = sheet.addRow([index, 'Fixture']);
+    row.getCell(1).numFmt = '0000';
+  }
+  sheet.getRow(21).getCell(1).value = 'last-invalid';
+  const auditSheet = await parseFabricWorkbook(Buffer.from(await audit.xlsx.writeBuffer()), 'xlsx');
+  assert.equal(auditSheet.rows.length, 17);
+  assert.equal(auditSheet.rows[0].cells[0], '0001');
+  assert.equal(auditSheet.rows.at(-1).row, 21);
+  const long = 'x'.repeat(29999) + '🌿' + ' (continued) '.repeat(230);
+  const longWorkbook = await fabricWorkbook([{ ...row, description: long }], []);
+  const continued = await parseFabricWorkbook(Buffer.from(longWorkbook), 'xlsx');
+  assert.equal(mapFabricRows(continued, detectFabricColumns(continued.headers), '')[0].payload.description, long);
+  console.log('PASS: complete and partial exports, leading-zero and multiline CSV/XLSX round trips, embedded image identity, and all 17 non-empty workbook rows.');
 })().catch(error => { console.error('FAIL:', error.message); process.exitCode = 1; });

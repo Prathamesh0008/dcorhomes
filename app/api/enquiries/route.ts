@@ -58,7 +58,8 @@ export async function POST(request: NextRequest) {
         let selectedFabric: Record<string, unknown> | undefined;
         if (fabricId || variantId || requestPurpose) {
             if (!fabricId || !variantId) throw new HttpError(400, "Choose a fabric and shade.");
-            const fabric = records.find((f) => f.id === fabricId) ?? await findPublishedFabric(fabricId);
+            const repository = input.publishedFabric === true ? undefined : records.find((f) => f.id === fabricId);
+            const fabric = repository ?? await findPublishedFabric(fabricId);
             const variant = fabric?.colors.find((v) => v.id === variantId && v.active !== false && v.available !== false);
             if (!fabric || !variant) {
                 throw new HttpError(400, "The selected fabric or shade is no longer available.");
@@ -69,7 +70,7 @@ export async function POST(request: NextRequest) {
                     Number(quantity) > 100000)) {
                 throw new HttpError(400, "Enter a valid approximate quantity in metres.");
             }
-            const productUrl = `${siteUrl}/collections/${fabric.slug}?shade=${encodeURIComponent(variant.id)}`;
+            const productUrl = `${siteUrl}/collections/${fabric.slug}?shade=${encodeURIComponent(variant.id)}${repository ? '' : '&live=1'}`;
             selectedFabric = {
                 fabricId: fabric.id,
                 slug: fabric.slug,

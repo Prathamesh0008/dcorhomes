@@ -1,4 +1,5 @@
 import 'server-only';
+import { isDeepStrictEqual } from 'node:util';
 import type { Binary } from 'mongodb';
 import { allFabricRecords, validateFabricRecord } from './fabric-records';
 import { validateDesign } from '@/lib/manual-visualizer/model';
@@ -44,9 +45,9 @@ export async function draftCollection() {
 
 const publishedFabrics = new Map(catalogueRecords.map(record => [record.id, record]));
 export function fabricListItem(record: { id: string; name: string; category?: string; description?: string; images?: unknown; colors?: unknown },
-  displayId: string, revision: number, published = revision === 0): FabricListItem {
+  displayId: string, revision: number, published = revision === 0, canPublish = false): FabricListItem {
   const cover = fabricCover(record);
-  return { id: record.id, displayId, name: record.name, revision, status: published ? 'published' : 'draft',
+  return { id: record.id, displayId, name: record.name, revision, status: published ? 'published' : 'draft', canPublish,
     record: { category: record.category, description: record.description, images: cover ? [cover] : [] } };
 }
 let listIndex: Promise<string> | undefined;
@@ -69,30 +70,40 @@ export async function draftList(kind: 'fabric' | 'design') {
       design: { sceneId: payload?.sceneId }, ...(index < 100 ? { revision } : {}),
     })) };
   }
-  const rows = await ordered.project<{ id: string; name: string; revision: number; live: boolean; payload?: FabricListItem['record'] & { colors?: unknown } }>({
+  const rows = await ordered.project<{ id: string; name: string; revision: number; live: boolean; inactive: boolean; canPublish: boolean; payload?: FabricListItem['record'] & { colors?: unknown } }>({
     _id: 0, id: 1, name: 1, revision: 1, 'payload.category': 1, 'payload.description': 1, 'payload.images': 1, 'payload.colors': 1,
     live: { $and: [{ $eq: [{ $type: '$publicPayload' }, 'object'] }, { $ne: ['$publicPayload.active', false] }] },
+    inactive: { $eq: ['$publicPayload.active', false] },
+    canPublish: { $and: [
+      { $or: [{ $ne: ['$payload.active', false] }, { $eq: [{ $type: '$publicPayload' }, 'object'] }, { $in: ['$id', catalogueRecords.map(record => record.id)] }] },
+      { $or: [{ $ne: ['$payload', '$publicPayload'] }, { $ne: [{ $type: '$publicPayload' }, 'object'] }] },
+    ] },
   }).toArray();
   const ids = await fabricDisplayIds([...catalogueRecords.map(row => row.id), ...rows.map(row => row.id)]);
   // MongoDB returns drafts newest-first. Insert them before repository records.
   // If a published record has a draft, show only its draft in the editor list.
   const merged = new Map<string, FabricListItem>();
-  for (const { id, name, revision, live, payload } of rows) {
-    if (payload && typeof payload === 'object' && !Array.isArray(payload)) merged.set(id, fabricListItem({ ...payload, id, name }, ids.get(id)!, revision, live));
+  for (const { id, name, revision, live, canPublish, payload } of rows) {
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) merged.set(id, fabricListItem({ ...payload, id, name }, ids.get(id)!, revision, live, canPublish));
   }
   for (const record of catalogueRecords) {
     if (!merged.has(record.id)) merged.set(record.id, fabricListItem(record, ids.get(record.id)!, 0));
   }
-  return { items: [...merged.values()], publishedCount: catalogueRecords.length + rows.filter(row => row.live && !publishedFabrics.has(row.id)).length };
+  const publicIds = new Set(catalogueRecords.filter(record => record.active !== false).map(record => record.id));
+  for (const row of rows) {
+    if (row.live) publicIds.add(row.id);
+    if (row.inactive) publicIds.delete(row.id);
+  }
+  return { items: [...merged.values()], publishedCount: publicIds.size };
 }
 
 export async function draftRecord(kind: 'fabric' | 'design', id: string) {
   if (kind === 'fabric' && id === '') return { payload: catalogueRecords[0] || {}, revision: 0 };
   if (kind === 'design') await ensureCurtainDisplayIds();
-  const draft = await (await draftCollection()).findOne({ _id: `${kind}:${id}` }, { projection: { _id: 0, payload: 1, name: 1, revision: 1, displayId: 1, published: 1, gallery: 1, 'publicPayload.active': 1 } });
+  const draft = await (await draftCollection()).findOne({ _id: `${kind}:${id}` }, { projection: { _id: 0, payload: 1, name: 1, revision: 1, displayId: 1, published: 1, gallery: 1, publicPayload: 1 } });
   if (draft && (kind === 'design' || (draft.payload && typeof draft.payload === 'object' && !Array.isArray(draft.payload)))) {
     return { payload: draft.payload, name: draft.name, revision: draft.revision,
-      ...(kind === 'design' ? { displayId: draft.displayId, published: draft.published === true, gallery: draft.gallery || [] } : { displayId: await fabricDisplayId(id), live: !!draft.publicPayload }),
+      ...(kind === 'design' ? { displayId: draft.displayId, published: draft.published === true, gallery: draft.gallery || [] } : { displayId: await fabricDisplayId(id), live: isDeepStrictEqual(draft.payload, draft.publicPayload) }),
     };
   }
   const published = kind === 'fabric' ? publishedFabrics.get(id) : undefined;

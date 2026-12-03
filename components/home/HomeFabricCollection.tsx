@@ -8,7 +8,7 @@ import styles from './HomeFabricCollection.module.css';
 const fabrics = [
   {
     name: 'Sheer Fabric',
-    image: '/images/2.png',
+    image: '/images/E.png',
     imagePosition: '50% 18%',
     alt: 'DCOR HOME sheer fabric poster with softly lit cream folds',
     description: 'Bring soft natural light into your home with sheer curtain fabrics. Explore colours, textures and designs that make windows feel elegant and rooms welcoming.',
@@ -26,7 +26,7 @@ const fabrics = [
   },
   {
     name: 'Silk Fabric',
-    image: '/images/4.png',
+    image: '/images/D.png',
     imagePosition: '50% 5%',
     alt: 'DCOR HOME silk fabric poster with lustrous burgundy folds',
     description: 'Add a touch of elegance with silk curtain fabric. Its soft sheen and graceful drape bring a refined finish to your windows.',
@@ -35,7 +35,7 @@ const fabrics = [
   },
   {
     name: 'Textured Fabric',
-    image: '/images/11.png',
+    image: '/images/c.png',
     imagePosition: '50% 1%',
     alt: 'DCOR HOME textured fabric poster with a close-up of a brown weave',
     description: 'Bring depth and character to your interiors with distinctive weaves, subtle patterns and colours for curtains and soft furnishings.',
@@ -44,7 +44,7 @@ const fabrics = [
   },
   {
     name: 'Velvet Fabric',
-    image: '/images/6.png',
+    image: '/images/A.png',
     imagePosition: '50% 4%',
     alt: 'DCOR HOME velvet fabric poster with plush forest-green folds',
     description: 'Discover the rich colour and plush texture of velvet. Explore a statement fabric that brings warmth and depth to your space.',
