@@ -169,7 +169,7 @@ export async function PATCH(request: NextRequest) {
     fabric.publishedAt = draft.publicPayload?.publishedAt || new Date().toISOString();
     await fabricDisplayId(id);
     await withFabricImageTransaction(session => writeFabricDrafts([{ payload: fabric, revision, publish: true }], actor.id, session));
-    return NextResponse.json({ success: true }, { headers: privateHeaders });
+    return NextResponse.json({ success: true, published: fabric.active !== false }, { headers: privateHeaders });
   } catch (error) {
     return fabricWriteFailure('fabric_publish', error, 'Publication could not be confirmed. Reload the catalogue before trying again.');
   }

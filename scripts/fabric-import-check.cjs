@@ -258,7 +258,10 @@ async function run() {
   assert.equal((await api('/api/admin/drafts', { method: 'POST', body: wronglyOwned })).status, 400);
   assert.equal(await draftCollection.countDocuments({ id: 'wrong-image-owner' }), 0);
   await evaluate(fabricForm + '.requestSubmit(); ' + fabricForm + '.requestSubmit()');
-  await until('document.querySelector("dialog[open]")?.textContent.includes("Fabric Saved Successfully!")', 'manual fabric success popup');
+  await until('document.querySelector("dialog[open] h2")?.textContent === "Fabric Saved Successfully!"', 'manual fabric success popup');
+  assert.ok(await evaluate('document.querySelector("dialog[open]").textContent.includes("Your fabric has been added to the catalogue successfully.")'));
+  assert.ok(await evaluate('document.querySelector("dialog[open] [role=status]")?.textContent.includes("Fabric published successfully!")'));
+  assert.ok(await evaluate('[...document.querySelectorAll("dialog[open] button")].some(button => button.textContent === "View Catalogue")'));
   const draft = await draftCollection.findOne({ name: 'Manual Silk Fixture' });
   assert.equal(draft.payload.colors[0].id, 'fabric-colour');
   assert.equal(draft.payload.colors[0].variantSku, 'SILK-401');
@@ -270,7 +273,9 @@ async function run() {
   const confirmed = await json(await api('/api/admin/drafts?kind=fabric&id=' + draft.id));
   assert.match(confirmed.displayId, /^DCR-FB-\d{4,}$/);
   await until('document.querySelector("dialog[open] img")?.naturalWidth===222', 'confirmation uses the designated cover');
-  await button('View Catalogue', 'document.querySelector("dialog[open]")');
+  await button('Add Another Fabric', 'document.querySelector("dialog[open]")');
+  await until('document.querySelector("form h2")?.textContent === "Add Fabric"', 'add another opens a new fabric editor');
+  await button('Back to catalogue');
   const manualCard = '[...document.querySelectorAll("article")].find(card => card.querySelector("h2")?.textContent==="Manual Silk Fixture")';
   await until('[...document.querySelectorAll("p")].some(node => node.textContent.trim() === "25" && node.previousElementSibling?.textContent === "Draft Fabrics")', 'catalogue refreshed with more than one page of older drafts');
   await until(`(${manualCard})?.textContent.includes(${JSON.stringify(confirmed.displayId)})`, 'immediately visible fabric card');
@@ -288,7 +293,7 @@ async function run() {
   const publicCard = '[...document.querySelectorAll("[data-testid=swatch-card]")].find(card => card.textContent.includes("Manual Silk Fixture"))';
   await until(publicCard, 'published manual fabric is in the public swatch results');
   await evaluate(`(${publicCard}).scrollIntoView({ block: 'center' })`);
-  await until(`(${publicCard})?.textContent.includes("Silk") && (${publicCard}).textContent.includes("Verified textured sample.") && (${publicCard}).querySelector("img").naturalWidth===222`, 'fresh public catalogue shows saved fabric and cover');
+  await until(`(${publicCard})?.textContent.includes("Silk") && (${publicCard}).textContent.includes("Verified textured sample.") && (${publicCard}).textContent.includes("SKU SILK-401") && (${publicCard}).querySelector("img").naturalWidth===222`, 'fresh public catalogue shows saved fabric, SKU and cover');
   await visit('/collections/' + draft.id);
   await until('document.querySelector("[data-testid=fabric-viewer] img")?.naturalWidth===222', 'public product primary image');
   await evaluate('document.querySelector(\'[aria-label="View fabric reference 2"]\').click()');
@@ -479,7 +484,8 @@ async function run() {
   assert.equal(single.payload.colors[0].variantSku, 'CSV-101');
   await until('[...document.querySelectorAll("article h2")].some(title=>title.textContent==="Single Linen (reviewed)")', 'single import refreshes the admin catalogue');
   const importDialog = 'document.querySelector("dialog[aria-labelledby=fabric-import-confirmation][open]")';
-  await until(importDialog + '?.textContent.includes("Fabric import completed successfully!")', 'single import confirmation');
+  await until(importDialog + '?.textContent.includes("Fabric Saved Successfully!")', 'single import confirmation');
+  assert.ok(await evaluate(importDialog + '?.textContent.includes("Imported fabrics are private until published.")'));
   await button('Done', importDialog);
   await button('Remove file');
   await until('!document.body.innerText.includes("single.csv")', 'removed spreadsheet');
@@ -620,6 +626,8 @@ async function run() {
   assert.equal((await publishDraft(saved.id, saved.revision, { origin: 'http://example.invalid' })).status, 403);
   await evaluate(importedCard + '.querySelector("summary").click()');
   await button('Publish fabric', importedCard);
+  await until('document.querySelector("dialog[open] h2")?.textContent === "Fabric Published Successfully!"', 'publication confirmation');
+  await button('Done', 'document.querySelector("dialog[open]")');
   await until(importedCard + '?.textContent.includes("published")', 'imported fabric is marked published after saving');
   assert.equal((await publishDraft(saved.id, saved.revision)).status, 409);
   const [liveImport] = (await liveSearch('XLS-201-IV')).result.items;

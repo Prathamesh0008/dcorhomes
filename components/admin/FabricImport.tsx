@@ -67,28 +67,36 @@ function occurrences(rows: Row[]) {
   return counts;
 }
 
-function ImportConfirmation({ summary, done, catalogue }: { summary: Summary; done: () => void; catalogue: () => void }) {
+function ImportConfirmation({ summary, done, catalogue, addAnother, addingDisabled }: { summary: Summary; done: () => void; catalogue: () => void; addAnother: () => void; addingDisabled: boolean }) {
   const dialog = useCatalogueDialog();
   const { results, detected } = summary;
   const added = results.filter(row => row.status === 'imported').length;
   const updated = results.filter(row => row.status === 'updated').length;
   const failed = results.filter(row => row.status === 'failed');
   const skipped = results.length - added - updated - failed.length;
-  const title = failed.length ? 'Fabric import completed with errors' : added || updated ? 'Fabric import completed successfully!' : 'No new records imported';
+  const created = added > 0 && !failed.length;
+  const title = failed.length ? 'Fabric import completed with errors' : created ? 'Fabric Saved Successfully!' : updated ? 'Fabric import completed successfully!' : 'No new records imported';
   return <dialog ref={dialog} aria-labelledby="fabric-import-confirmation" className={dialogClass} onCancel={event => { event.preventDefault(); done(); }}>
     <div className="space-y-4 p-5 text-[#20372E]">
       <h2 id="fabric-import-confirmation" className="m-0 flex items-center gap-2 text-lg font-medium">{!failed.length && added + updated > 0 && <CheckCircle2 size={23} aria-hidden="true"/>}{title}</h2>
+      {created && <p className="text-sm">{added === 1 ? 'Your fabric has been added to the catalogue successfully.' : 'Your fabrics have been added to the catalogue successfully.'} Imported fabrics are private until published.</p>}
       <dl className="m-0 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm">
         {[['Detected', detected], ['Total processed', results.length], ['New fabrics added', added], ['Existing fabrics updated', updated], ['Skipped', skipped], ['Failed', failed.length], ['Outside this run', detected - results.length]].map(([label, count]) => <div key={label} className="contents"><dt>{label}</dt><dd className="m-0 text-right font-medium">{count}</dd></div>)}
       </dl>
       {failed.length > 0 && <ul aria-label="Failed rows" className="max-h-40 overflow-auto rounded-lg bg-[#F5F6F2] p-4 text-sm">{failed.map(row => <li key={row.row}>Row {row.row}{row.id && ` (${row.id})`} — {row.message}</li>)}</ul>}
-      <div className="flex flex-wrap justify-end gap-2"><button type="button" autoFocus className={secondary} onClick={done}>Done</button><button type="button" className={primary} onClick={catalogue}>View Fabric Catalogue</button></div>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" autoFocus={!created} className={secondary} onClick={done}>Done</button>
+        {created && <button type="button" className={secondary} disabled={addingDisabled} onClick={addAnother}>Add Another Fabric</button>}
+        <button type="button" autoFocus={created} className={primary} onClick={catalogue}>{created ? 'View Catalogue' : 'View Fabric Catalogue'}</button>
+      </div>
     </div>
   </dialog>;
 }
 
-export default function FabricImport({ close, edit, refresh }: {
+export default function FabricImport({ close, addAnother, addingDisabled, edit, refresh }: {
   close: () => void;
+  addAnother: () => void;
+  addingDisabled: boolean;
   edit: (options: FabricImportEditor) => void;
   refresh: () => Promise<void>;
 }) {
@@ -561,6 +569,6 @@ export default function FabricImport({ close, edit, refresh }: {
       </div>}
       <button type="button" className={primary} disabled={busy || mappingDirty || !selected.length} onClick={() => save(false)}>Import Selected Fabrics</button>
     </>}
-    {summary && <ImportConfirmation summary={summary} done={() => setSummary(null)} catalogue={close}/>}
+    {summary && <ImportConfirmation summary={summary} done={() => setSummary(null)} catalogue={close} addAnother={addAnother} addingDisabled={addingDisabled}/>}
   </section>;
 }

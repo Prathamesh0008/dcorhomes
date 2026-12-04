@@ -8,7 +8,7 @@ import { CurtainDisplayId, DesignImage, dialogClass, primary, secondary, useCata
 export type SavedDesignPreview = { name: string; displayId: string; image?: string };
 export const designSavedMessage = 'Your curtain design has been saved successfully.';
 
-export default function DesignSaveConfirmation({ item, close, message = designSavedMessage, savedDesigns = true, titleText = 'Design saved', catalogueHref, viewCatalogue }: {
+export default function DesignSaveConfirmation({ item, close, message = designSavedMessage, savedDesigns = true, titleText = 'Design saved', catalogueHref, viewCatalogue, notice, followUp }: {
   item: SavedDesignPreview;
   close: () => void;
   message?: string;
@@ -16,6 +16,8 @@ export default function DesignSaveConfirmation({ item, close, message = designSa
   titleText?: string;
   catalogueHref?: string;
   viewCatalogue?: () => void;
+  notice?: string;
+  followUp?: { label: string; action: () => void; disabled?: boolean };
 }) {
   const ref = useCatalogueDialog();
   const title = useId();
@@ -28,6 +30,7 @@ export default function DesignSaveConfirmation({ item, close, message = designSa
         <h2 id={title} className="m-0 text-lg font-medium">{titleText}</h2>
       </div>
       <p id={description} className="text-sm">{message}</p>
+      {notice && <p role="status" className="text-sm font-medium">{notice}</p>}
       <div className="overflow-hidden rounded-lg border border-[#DFE4DA] bg-[#F5F6F2]">
         {item.image && <DesignImage src={item.image} alt={item.name} className="aspect-[16/10] w-full bg-white object-contain"/>}
         <div className="p-3">
@@ -36,8 +39,10 @@ export default function DesignSaveConfirmation({ item, close, message = designSa
         </div>
       </div>
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" autoFocus className={secondary} onClick={close}>Done</button>
-        {viewCatalogue && <button type="button" className={primary} onClick={viewCatalogue}>View Catalogue</button>}
+        {followUp
+          ? <button type="button" className={secondary} disabled={followUp.disabled} onClick={followUp.action}>{followUp.label}</button>
+          : <button type="button" autoFocus className={secondary} onClick={close}>Done</button>}
+        {viewCatalogue && <button type="button" autoFocus={!!followUp} className={primary} onClick={viewCatalogue}>View Catalogue</button>}
         {catalogueHref && <Link href={catalogueHref} className={primary} onClick={close}>View Catalogue</Link>}
         {savedDesigns && <Link href="/designs" className={primary} onClick={close}>View Saved Designs</Link>}
       </div>

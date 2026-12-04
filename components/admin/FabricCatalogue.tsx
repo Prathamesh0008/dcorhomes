@@ -129,7 +129,7 @@ export default function FabricCatalogue() {
   const [editing, setEditing] = useState(false), [editingId, setEditingId] = useState(''), [revision, setRevision] = useState(0), [json, setJson] = useState(''), [initial, setInitial] = useState(''), [preview, setPreview] = useState<{ record: RecordData; displayId: string } | null>(null);
   const [displayId, setDisplayId] = useState<string>();
   const [live, setLive] = useState(false);
-  const [saved, setSaved] = useState<{ item: SavedDesignPreview; message: string } | null>(null);
+  const [saved, setSaved] = useState<{ item: SavedDesignPreview; title: string; message: string; notice?: string; added?: boolean } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const saving = useRef(false), form = useRef<HTMLFormElement>(null);
   const [addedKeys, setAddedKeys] = useState<string[]>([]);
@@ -316,7 +316,10 @@ export default function FabricCatalogue() {
       setPage(1); setQuery(''); setCategory('all'); setStatus('all');
       if (!editingId) setEditing(false);
       setSaved({ item: { name: item.name, displayId: item.displayId, image: fabricPreviewImage(item.record.images?.[0] ?? '') },
-        message: editingId ? 'Fabric updated successfully!' : 'Fabric Saved Successfully!' });
+        title: editingId ? 'Fabric updated' : 'Fabric Saved Successfully!',
+        message: editingId ? 'Fabric updated successfully!' : 'Your fabric has been added to the catalogue successfully.',
+        notice: !editingId && item.status === 'published' ? 'Fabric published successfully! It is now available on the public Fabrics page.' : undefined,
+        added: !editingId });
       try {
         await refreshSavedRecords();
       } catch { setMessage('Draft saved, but the catalogue could not be refreshed. Reload records to try again.'); }
@@ -338,10 +341,16 @@ export default function FabricCatalogue() {
         body: JSON.stringify({ kind: 'fabric', id: item.id, revision: item.revision }) });
       const data = await fabricResponse(response);
       if (!response.ok) throw Error(data.error || 'Unable to publish fabric.');
+      if (typeof data.published !== 'boolean') throw Error('The server could not confirm publication. Reload records before trying again.');
       notifyPublicCatalogue();
-      setMessage('Fabric published successfully.');
-      try { await reload(); }
-      catch { setMessage('Fabric published. Use Reload records to refresh the catalogue.'); }
+      if (data.published === true) {
+        setSaved({ item: { name: item.name, displayId: item.displayId, image: fabricPreviewImage(item.record.images?.[0] ?? '') },
+          title: 'Fabric Published Successfully!', message: 'Your fabric is now available on the public Fabrics page.' });
+      } else {
+        setMessage('Fabric removed from the public Fabrics page.');
+      }
+      try { await refreshSavedRecords(); }
+      catch { setMessage('Change saved. Use Reload records to refresh the catalogue.'); }
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to publish fabric.'); }
     finally { saving.current = false; setBusy(false); }
   }
@@ -409,7 +418,7 @@ export default function FabricCatalogue() {
   return <div className="min-w-0 space-y-6 text-[#20372E]"><div className="flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-[10px] uppercase tracking-[.22em] text-[#738377]">Administration</p><h1 className="text-3xl font-medium tracking-tight">Fabric Catalogue</h1><p className="mt-2 text-sm text-[#738377]">Manage private fabric drafts and prepare catalogue changes for review.</p></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={exporting || busy} onClick={() => void exportAll()}><Download size={16}/>{exporting ? "Exporting…" : "Export catalogue"}</button><button type="button" className={secondary} onClick={() => setExportOpen(true)}>Export selected</button><a className={secondary} download href="/api/admin/fabric-export?format=csv"><Download size={16}/>Export CSV</a><a className={secondary} download href="/api/admin/fabric-export?format=xlsx"><Download size={16}/>Export Excel</a><button type="button" disabled={busy || loading || refreshing} className={secondary} onClick={() => { setRefreshing(true); void reload().then(() => setMessage('Records reloaded.')).catch(e => setMessage(e.message)).finally(() => setRefreshing(false)); }}><RefreshCw size={16}/>Reload records</button><button type="button" className={secondary} disabled={busy || importOpen} onClick={openImport}><FileSpreadsheet size={16}/>Import Excel</button><button type="button" className={primary} disabled={busy || importOpen} onClick={() => void open()}><Plus size={16}/>Add Fabric</button></div></div>
   {exportOpen && <FabricExportModal currentId={editing ? editingId : ''} close={() => setExportOpen(false)}/>}
   {!editing && message && <p role="status" className="rounded-lg border border-[#DFE4DA] bg-white p-3 text-sm">{message}</p>}
-  {importOpen && <div hidden={editing}><FabricImport close={() => setImportOpen(false)} edit={editImport} refresh={refreshImportedRecords}/></div>}
+  {importOpen && <div hidden={editing}><FabricImport close={() => setImportOpen(false)} addAnother={() => { setImportOpen(false); void open(); }} addingDisabled={busy || refreshing} edit={editImport} refresh={refreshImportedRecords}/></div>}
   {importOpen && !importSaved && !editing ? null : editing ? <><button type="button" className={secondary} disabled={busy} onClick={closeEditor}><ArrowLeft size={16}/>{importEditing ? 'Back to import' : 'Back to catalogue'}</button><form ref={form} onSubmit={save} className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]"><fieldset disabled={busy} className="m-0 min-w-0 space-y-4 p-0"><div className="rounded-xl border border-[#DFE4DA] bg-white p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="m-0 text-lg font-medium">{editingId ? 'Edit Fabric' : 'Add Fabric'}</h2><CurtainDisplayId value={displayId}/></div></div>{importEditing && <p className="mt-2 text-xs">Spreadsheet row {importEditing.entry.row}{importEditing.duplicate ? ' ? Existing ' + importEditing.duplicate + '. Use the import preview to approve updates.' : ''}</p>}<p className="mt-1 text-xs text-[#738377]">{importEditing || editingId && !live ? 'Changes remain private drafts.' : editingId ? 'Saving updates this fabric on the public Fabrics page while it is active.' : 'Saving publishes this fabric and its photos to the Fabrics page.'}</p><h3 className="mb-4 mt-6 text-sm font-medium">Basic Information</h3>{record ? <div className="grid gap-4 sm:grid-cols-2">{basic.filter(key => importEditing || !['id', 'categoryId'].includes(key) && (editingId ? key !== 'source' : key !== 'active')).map(field)}</div> : <p role="alert" className="text-sm text-[#99463b]">Unable to load the fabric fields.</p>}</div><div data-invalid={Boolean(fieldErrors.images)} className="rounded-xl data-[invalid=true]:outline data-[invalid=true]:outline-[#99463b]">{fieldError('images')}<FabricImages paths={gallery} selected={selectedImages} shades={importEditing ? shadeUses : []} disabled={busy || !record} onSelect={selectImages} onRemove={editImage} onCover={index => update('images', [gallery[index], ...gallery.filter((_, i) => i !== index)])} onShade={(value, path) => {
       const [index, field] = value.split(':');
       if (field) changeShade(Number(index), field, path);
@@ -474,7 +483,8 @@ export default function FabricCatalogue() {
         ))}
       </div>
       <AdminPagination page={activePage} pages={pages} onChange={setPage}/></>}</>}
-  {saved && <DesignSaveConfirmation item={saved.item} message={saved.message} titleText="Fabric saved" savedDesigns={false}
-    close={() => setSaved(null)} viewCatalogue={() => { setSaved(null); setEditing(false); }}/>}
+  {saved && <DesignSaveConfirmation item={saved.item} message={saved.message} titleText={saved.title} notice={saved.notice} savedDesigns={false}
+    close={() => setSaved(null)} viewCatalogue={() => { setSaved(null); setEditing(false); }}
+    followUp={saved.added ? { label: 'Add Another Fabric', disabled: busy || refreshing, action: () => { setSaved(null); void open(); } } : undefined}/>}
   {preview && <PreviewDialog {...preview} close={() => setPreview(null)}/>}</div>;
 }
