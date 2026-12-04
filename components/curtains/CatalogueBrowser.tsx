@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import type { FabricCategory } from '@/lib/curtains/categories';
-import { fabricCatalogueChanged,facetKeys,numericKeys,swatchHref,swatchParams,type SwatchQuery,type SwatchResult } from '@/lib/curtains/swatch-query';
+import { facetKeys,numericKeys,swatchHref,swatchParams,type SwatchQuery,type SwatchResult } from '@/lib/curtains/swatch-query';
+import { useLiveFabrics } from '@/lib/curtains/use-live-fabrics';
 import Container from '@/components/ui/Container';
 import SwatchFilters,{facetLabels} from './SwatchFilters';
 import FabricSwatchGrid from './FabricSwatchGrid';
@@ -14,31 +15,9 @@ import { SwatchToolbar,AppliedSwatchFilters,swatchControl as control } from './S
 export default function CatalogueBrowser({result:repositoryResult,query,categories:repositoryCategories}:{result:SwatchResult;query:SwatchQuery;categories:FabricCategory[]}){
  const router=useRouter(),dialog=useRef<HTMLDialogElement>(null),draft=useRef(query),timer=useRef<ReturnType<typeof setTimeout>|null>(null),[filters,setFilters]=useState(query),[pending,start]=useTransition();
  const queryKey=swatchParams(query).toString();
- const [live,setLive]=useState<{key:string;result:SwatchResult;categories:FabricCategory[]}>();
- const result=live?.key===queryKey?live.result:repositoryResult;
- const categories=live?.key===queryKey?live.categories:repositoryCategories;
- useEffect(()=>{
-  let request:AbortController|undefined;
-  async function refresh(){
-   if(request)return;
-   const current=new AbortController();
-   request=current;
-   try{
-    const response=await fetch('/api/fabrics?live=1&'+queryKey,{cache:'no-store',signal:current.signal});
-    if(!response.ok)return;
-    const {result,categories}=await response.json();
-    if(!current.signal.aborted)setLive({key:queryKey,result,categories});
-   }catch{/* Repository results remain available. */}
-   finally{if(request===current)request=undefined;}
-  }
-  void refresh();
-  window.addEventListener('focus',refresh);
-  const channel=typeof BroadcastChannel==='undefined'?undefined:new BroadcastChannel(fabricCatalogueChanged);
-  channel?.addEventListener('message',refresh);
-  document.addEventListener('visibilitychange',refresh);
-  const poll=window.setInterval(refresh,15000);
-  return()=>{request?.abort();window.clearInterval(poll);channel?.close();window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
- },[queryKey]);
+ const live=useLiveFabrics<{result:SwatchResult;categories:FabricCategory[]}>(queryKey);
+ const result=live?.result??repositoryResult;
+ const categories=live?.categories??repositoryCategories;
  useEffect(()=>{draft.current=query;setFilters(query);},[query]);useEffect(()=>()=>{if(timer.current)clearTimeout(timer.current);},[]);
  function change(next:SwatchQuery){const slow=next.q!==draft.current.q||numericKeys.some(k=>next[k]!==draft.current[k]);draft.current=next;setFilters(next);if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>start(()=>router.push(swatchHref(next),{scroll:false})),slow?350:0);}
  function clear(){change({...draft.current,q:'',page:1,filters:Object.fromEntries(facetKeys.map(k=>[k,[] as string[]])) as SwatchQuery['filters'],...Object.fromEntries(numericKeys.map(k=>[k,undefined]))});}

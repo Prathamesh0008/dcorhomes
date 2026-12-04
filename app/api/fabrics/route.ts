@@ -6,6 +6,8 @@ import { parseSwatchQuery } from '@/lib/curtains/swatch-query';
 import { failure } from '@/lib/server/http';
 import { readFabricDisplayIds } from '@/lib/server/fabric-display-id';
 import { mongoConfigured } from '@/lib/server/mongodb';
+import { categoryId } from '@/lib/curtains/categories';
+import { categoryFabrics } from '@/lib/seo-catalogue';
 const headers = { 'Cache-Control': 'no-store' };
 export async function GET(request: NextRequest) {
   try {
@@ -17,15 +19,24 @@ export async function GET(request: NextRequest) {
     const [repository, live, baseCategories] = await Promise.all([fabricRecords(), publishedFabrics(), categories()]);
     const records = new Map(repository.map(record => [record.id, record]));
     const available = new Map(baseCategories.map(category => [category.id, category]));
+    const liveIds = new Set(live.map(record => record.id));
     for (const record of live) {
       if (record.active === false) { records.delete(record.id); continue; }
       records.set(record.id, record);
       const category = liveFabricCategory(record);
       if (!available.has(category.id)) available.set(category.id, category);
     }
+    const listing = request.nextUrl.searchParams.get('categoryListing');
+    if (listing !== null) {
+      const documentedIds = new Set(categoryFabrics(repository, listing).map(record => record.id));
+      const items = [...records.values()].filter(record => categoryId(record) === listing &&
+        (documentedIds.has(record.id) || liveIds.has(record.id)));
+      return NextResponse.json(items.map(({ id, slug, name, description }) => ({
+        id, slug, name, description, live: liveIds.has(id),
+      })), { headers });
+    }
     const displayIds = mongoConfigured() ? await readFabricDisplayIds([...records.keys()]).catch(() => undefined) : undefined;
     const result = memorySwatchSearch([...records.values()], query, displayIds);
-    const liveIds = new Set(live.map(record => record.id));
     result.items = result.items.map(item => liveIds.has(item.fabric.id) ? { ...item, live: true } : item);
     return NextResponse.json({ result, categories: [...available.values()] }, { headers });
   } catch (error) {

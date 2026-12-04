@@ -188,6 +188,11 @@ async function run() {
   assert.deepEqual((await json(await parse(await formulaBook.xlsx.writeBuffer()))).rows[0].cells[0], { formula: true });
 
   stage = 'browser single CSV, existing editor and draft save';
+  const draftCollection = db.collection('admin_content_drafts');
+  await draftCollection.insertMany(Array.from({ length: 25 }, (_, index) => {
+    const id = 'older-private-fabric-' + index;
+    return { _id: 'fabric:' + id, id, kind: 'fabric', name: id, payload: fixture(id), revision: 1, updatedAt: at, updatedBy: user.toHexString() };
+  }));
   const { call, button, fill, evaluate, until, upload, visit, errors } = await launchBrowser();
   await visit('/admin/login');
   await fill('input[name=userId]', username);
@@ -199,7 +204,6 @@ async function run() {
   await until('document.querySelector("form h2")?.textContent === "Add Fabric"', 'manual fabric form');
   const field = name => 'Array.from(document.querySelectorAll("form label")).find(label => label.firstChild?.textContent.trim().toLowerCase() === ' + JSON.stringify(name.toLowerCase()) + ')';
   stage = 'manual fabric creation, generated shade, publishing and refresh';
-  const draftCollection = db.collection('admin_content_drafts');
   const fabricForm = 'document.querySelector("form")';
   assert.equal(await evaluate('/Advanced JSON Configuration|Colour shades|Fabric Properties|Custom properties/i.test(document.querySelector("form").innerText)'), false);
   await button('Save', fabricForm);
@@ -225,6 +229,16 @@ async function run() {
     window.fetch = (route, options) => {
       if (route !== '/api/admin/drafts' || options?.method !== 'POST') return original(route, options);
       window.fetch = original;
+      return Promise.resolve(new Response('Function did not respond', {status:504}));
+    };
+  })()`);
+  await button('Save', fabricForm);
+  await until('document.body.innerText.includes("The server could not confirm the operation")', 'non-JSON production error feedback');
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = (route, options) => {
+      if (route !== '/api/admin/drafts' || options?.method !== 'POST') return original(route, options);
+      window.fetch = original;
       return Promise.resolve(Response.json({error:'Fixture database save failed.'}, {status:503}));
     };
   })()`);
@@ -244,7 +258,7 @@ async function run() {
   assert.equal((await api('/api/admin/drafts', { method: 'POST', body: wronglyOwned })).status, 400);
   assert.equal(await draftCollection.countDocuments({ id: 'wrong-image-owner' }), 0);
   await evaluate(fabricForm + '.requestSubmit(); ' + fabricForm + '.requestSubmit()');
-  await until('document.querySelector("dialog[open]")?.textContent.includes("Fabric published successfully!")', 'manual fabric success popup');
+  await until('document.querySelector("dialog[open]")?.textContent.includes("Fabric Saved Successfully!")', 'manual fabric success popup');
   const draft = await draftCollection.findOne({ name: 'Manual Silk Fixture' });
   assert.equal(draft.payload.colors[0].id, 'fabric-colour');
   assert.equal(draft.payload.colors[0].variantSku, 'SILK-401');
@@ -258,12 +272,18 @@ async function run() {
   await until('document.querySelector("dialog[open] img")?.naturalWidth===222', 'confirmation uses the designated cover');
   await button('View Catalogue', 'document.querySelector("dialog[open]")');
   const manualCard = '[...document.querySelectorAll("article")].find(card => card.querySelector("h2")?.textContent==="Manual Silk Fixture")';
+  await until('[...document.querySelectorAll("p")].some(node => node.textContent.trim() === "25" && node.previousElementSibling?.textContent === "Draft Fabrics")', 'catalogue refreshed with more than one page of older drafts');
   await until(`(${manualCard})?.textContent.includes(${JSON.stringify(confirmed.displayId)})`, 'immediately visible fabric card');
   assert.equal((await api(publicImage, { anonymous: true })).status, 200);
   assert.equal((await api('/api/admin/fabric-images/' + pending._id, { anonymous: true })).status, 401);
   assert.equal((await api('/collections/' + draft.id, { anonymous: true })).status, 200);
   const manualLive = await json(await api('/api/fabrics?live=1&q=Manual%20Silk%20Fixture', { anonymous: true }));
   assert.equal(manualLive.result.items[0].displayId, confirmed.displayId);
+  await visit('/collections/category/silk');
+  await until(`document.querySelector('a[href="/collections/${draft.id}?live=1"]')?.textContent === "Manual Silk Fixture"`, 'published fabric is linked in its category');
+  const categoryListing = await json(await api('/api/fabrics?live=1&categoryListing=linen', { anonymous: true }));
+  assert.ok(!categoryListing.some(item => item.id.startsWith('older-private-fabric-') || item.id === draft.id));
+  await draftCollection.deleteMany({ _id: /^fabric:older-private-fabric-/ });
   await visit('/collections');
   const publicCard = '[...document.querySelectorAll("[data-testid=swatch-card]")].find(card => card.textContent.includes("Manual Silk Fixture"))';
   await until(publicCard, 'published manual fabric is in the public swatch results');

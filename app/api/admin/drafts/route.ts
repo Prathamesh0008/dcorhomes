@@ -18,7 +18,17 @@ import type { ClientSession } from 'mongodb';
 import { curtainDraftImage, curtainDraftPreviews, listCurtainDesigns } from '@/lib/server/design-catalogue';
 import { ensureCurtainDisplayIds, newCurtainDisplayId } from '@/lib/server/curtain-display-id';
 import { prepareFabricPublication } from '@/lib/server/prepare-fabric-publication';
+import { logDatabaseFailure } from '@/lib/server/database-diagnostics';
 export const runtime = 'nodejs';
+
+function fabricWriteFailure(operation: string, error: unknown, message: string) {
+  if (error instanceof HttpError) return failure(error);
+  logDatabaseFailure(operation, error);
+  if ((error as { code?: number } | null)?.code === 20) {
+    return failure(new HttpError(503, 'Fabric storage requires a MongoDB deployment that supports transactions. Contact your site administrator.'));
+  }
+  return failure(new HttpError(503, message));
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -50,10 +60,12 @@ export async function GET(request: NextRequest) {
   } catch (error) { return failure(error); }
 }
 export async function POST(request: NextRequest) {
+  let savingFabric = false;
   try {
     const actor = await requireMemberAdmin();
     const designPreview = request.nextUrl.searchParams.get('kind') === 'design';
     const input = await memberJson(request, designPreview ? 3_500_000 : 64000);
+    savingFabric = input.kind === 'fabric';
     if (designPreview && input.kind !== 'design') throw new HttpError(400, 'Choose curtain designs.');
     if (input.kind === 'fabric' && input.fabricImport && typeof input.fabricImport === 'object') {
       const entry = input.fabricImport as Record<string, unknown>;
@@ -132,7 +144,9 @@ export async function POST(request: NextRequest) {
     if (gallery.length || previous?.gallery?.length) await withFabricImageTransaction(writeDesign);
     else await writeDesign();
     return NextResponse.json({ success: true, id: data.id, displayId, revision, published }, { headers: privateHeaders });
-  } catch (error) { return failure(error); }
+  } catch (error) {
+    return savingFabric ? fabricWriteFailure('fabric_save', error, 'The fabric save could not be confirmed. Your changes are still in the form. Try saving again.') : failure(error);
+  }
 }
 export async function PATCH(request: NextRequest) {
   try {
@@ -156,7 +170,9 @@ export async function PATCH(request: NextRequest) {
     await fabricDisplayId(id);
     await withFabricImageTransaction(session => writeFabricDrafts([{ payload: fabric, revision, publish: true }], actor.id, session));
     return NextResponse.json({ success: true }, { headers: privateHeaders });
-  } catch (error) { return failure(error); }
+  } catch (error) {
+    return fabricWriteFailure('fabric_publish', error, 'Publication could not be confirmed. Reload the catalogue before trying again.');
+  }
 }
 export async function DELETE(request: NextRequest) {
   try {
