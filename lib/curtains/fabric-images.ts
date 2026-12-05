@@ -42,6 +42,7 @@ export function resolveFabricImages(
       mode: 'photograph',
     })
   );
+  const cover = fabric.productImageFirst ? fabric.images[0] : undefined;
 
   // Use digital preview when actual photographs are unavailable
   if (includeGallery || !photos.length) {
@@ -77,6 +78,9 @@ export function resolveFabricImages(
   // Remove duplicate images
   const seen = new Set<string>();
 
+  if (cover) {
+    photos.unshift(photos.find(photo => photo.src === cover) ?? { src: cover, kind: 'Product photograph', mode: 'reference' });
+  }
   const uniquePhotos = photos.filter(({ src }) => {
     if (seen.has(src)) return false;
 

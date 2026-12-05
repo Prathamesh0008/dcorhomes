@@ -13,7 +13,7 @@ export type FabricRecord = {
   patternRepeatCm?: { horizontal: number; vertical: number }; careInstructions?: string;
   shrinkage?: string; certifications?: string[]; pricePerMetre?: number;
   currency?: string; availability?: string; minimumOrderMetres?: number; leadTime?: string;
-  colors: FabricVariant[]; images: string[]; compatibleHeadingStyles: string[];
+  colors: FabricVariant[]; images: string[]; productImageFirst?: boolean; compatibleHeadingStyles: string[];
 };
 export const manualHeadings = ['Wave Pleat','Pinch Pleat','Eyelet','Pencil Pleat','Goblet Pleat','Rod Pocket'];
 export function specificationRows(f: FabricRecord): [string,string][] {

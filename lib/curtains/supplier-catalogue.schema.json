@@ -136,6 +136,7 @@
       "leadTime": {
         "type": "string"
       },
+      "productImageFirst": { "type": "boolean" },
       "images": {
         "type": "array",
         "minItems": 0,

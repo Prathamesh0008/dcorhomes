@@ -1,3 +1,4 @@
+// lib\server\fabric-import.ts
 import 'server-only';
 import { createHash } from 'node:crypto';
 import { ObjectId } from 'mongodb';
@@ -55,7 +56,7 @@ async function review(entries: ImportEntry[], actor: string, pending: Set<string
   const names = [...new Set(previews.flatMap(item => item.images))].filter(name => !pending.has(name));
   const [rows, references, categories] = await Promise.all([
     ids.length ? (await draftCollection()).find({ _id: { $in: ids.map(id => 'fabric:' + id) } })
-      .project<{ id: string; revision: number; payload: FabricRecord }>({ _id: 0, id: 1, revision: 1, payload: 1 }).toArray() : [],
+      .project<{ id: string; revision: number; payload: FabricRecord; deletedAt?: Date }>({ _id: 0, id: 1, revision: 1, payload: 1, deletedAt: 1 }).toArray() : [],
     attachableFabricImages(names, actor),
     adminFabricCategories(),
   ]);
@@ -66,6 +67,10 @@ async function review(entries: ImportEntry[], actor: string, pending: Set<string
     const revision = draft?.revision ?? 0;
     const existing = draft?.payload ?? repositoryRecords.get(id);
     const check: ImportCheck = { row: entry.row, revision, errors: [] };
+    if (draft?.deletedAt) {
+      check.errors.push('This fabric was deleted. Choose a new fabric ID.');
+      return { entry, check };
+    }
     if (revision) check.duplicate = 'draft';
     else if (existing) check.duplicate = 'published';
     try {

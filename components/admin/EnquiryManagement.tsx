@@ -1,3 +1,4 @@
+// components\admin\FabricCatalogue.tsx
 'use client';
 import { useAdminData } from './AdminData';
 import { RowsSkeleton, StatSkeleton } from './AdminSkeleton';

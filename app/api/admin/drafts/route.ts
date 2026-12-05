@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { requireMemberAdmin, memberJson } from '@/lib/server/members';
-import { draftCollection, draftKind, draftList, draftRecord, fabricListItem, validateDraft } from '@/lib/server/admin-drafts';
+import { draftCollection, draftKind, draftList, draftRecord, fabricListItem, isRepositoryFabric, notDeleted, validateDraft } from '@/lib/server/admin-drafts';
 import { fabricDisplayId } from '@/lib/server/fabric-display-id';
 import { manualFabricErrors, normalizeManualFabric } from '@/lib/admin-fabric-form';
 import { allFabricRecords } from '@/lib/server/fabric-records';
@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
     if (id !== null) return NextResponse.json(await draftRecord(kind, id), { headers: privateHeaders });
     const collection = await draftCollection();
     // Exports must include every draft, even when the editor's recent-record list is capped.
-    const query = collection.find({ kind }, { projection: { image: 0, thumbnail: 0, publicPayload: 0 } }).sort({ updatedAt: -1 });
+    const query = collection.find(kind === 'fabric' ? { kind, ...notDeleted } : { kind }, { projection: { image: 0, thumbnail: 0, publicPayload: 0 } }).sort({ updatedAt: -1 });
     const drafts = await (request.nextUrl.searchParams.get('export') === '1' || (kind === 'fabric' && request.nextUrl.searchParams.get('all') === '1') ? query : query.limit(100)).toArray();
     const published = kind === 'fabric' ? await allFabricRecords() : [];
     if (request.nextUrl.searchParams.get('export') === '1') {
@@ -83,11 +83,13 @@ export async function POST(request: NextRequest) {
     let publishFabric = false;
     const basicEditor = input.kind === 'fabric' && input.editor === 'basic';
     if (basicEditor && typeof input.id === 'string' && input.payload && typeof input.payload === 'object' && !Array.isArray(input.payload)) {
-      const prior = await (await draftCollection()).findOne({ _id: 'fabric:' + input.id }, { projection: { revision: 1, payload: 1, publicPayload: 1 } });
+      const prior = await (await draftCollection()).findOne({ _id: 'fabric:' + input.id }, { projection: { revision: 1, payload: 1, publicPayload: 1, deletedAt: 1 } });
+      if (prior?.deletedAt) throw new HttpError(409, 'This fabric was deleted. Reload the catalogue.');
       if ((prior?.revision || 0) !== input.revision) throw new HttpError(409, 'This fabric has changed. Reload before saving.');
       const existing = (prior?.payload as FabricRecord | undefined) ?? (await allFabricRecords()).find(fabric => fabric.id === input.id);
-      const published = prior && isDeepStrictEqual(prior.payload, prior.publicPayload) ? prior.publicPayload : undefined;
-      const prepared = await prepareFabricPublication(input.payload as Record<string, unknown>, input.id, existing, published);
+      const published = prior && isDeepStrictEqual(prior.payload, prior.publicPayload) ? prior.publicPayload :
+        !prior && input.imageEdits !== undefined && existing?.active !== false ? existing : undefined;
+      const prepared = await prepareFabricPublication(input.payload as Record<string, unknown>, input.id, existing, published, input.imageEdits);
       if (Object.keys(prepared.errors).length) {
         return NextResponse.json({ error: Object.values(prepared.errors)[0], fields: prepared.errors }, { status: 400, headers: privateHeaders });
       }
@@ -156,7 +158,7 @@ export async function PATCH(request: NextRequest) {
         typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
       throw new HttpError(400, 'Choose a saved fabric before publishing.');
     }
-    const draft = await (await draftCollection()).findOne({ _id: 'fabric:' + id, revision });
+    const draft = await (await draftCollection()).findOne({ _id: 'fabric:' + id, revision, ...notDeleted });
     if (!draft) throw new HttpError(409, 'This fabric has changed. Reload before publishing.');
     const { payload } = await validateDraft({ kind, id, name: draft.name, payload: draft.payload });
     const fabric = payload as FabricRecord;
@@ -180,16 +182,30 @@ export async function DELETE(request: NextRequest) {
     const input = await memberJson(request, 2048), kind = draftKind(input.kind);
     if (typeof input.id !== 'string' || !Number.isInteger(input.revision)) throw new HttpError(400, 'Reload this draft before deleting.');
     const id = input.id, collection = await draftCollection();
+    if (kind === 'fabric') {
+      if (!/^[a-z0-9][a-z0-9-]{1,59}$/.test(id) || !Number.isSafeInteger(input.revision) || Number(input.revision) < 1) {
+        throw new HttpError(400, 'Choose a saved fabric before deleting.');
+      }
+      // An admin overlay can share a repository ID. Deleting that row would reveal
+      // the repository product again through the public catalogue fallback.
+      if (isRepositoryFabric(id)) throw new HttpError(409, 'Only administrator-added fabrics can be deleted.');
+      const deleted = await collection.findOneAndUpdate(
+        { _id: 'fabric:' + id, kind, revision: Number(input.revision), ...notDeleted },
+        { $set: { deletedAt: new Date(), deletedBy: actor.id }, $inc: { revision: 1 } },
+        { returnDocument: 'before', projection: { publicPayload: 1 }, writeConcern: { w: 'majority' } },
+      );
+      if (!deleted) throw new HttpError(409, 'This fabric has changed or was deleted. Reload the catalogue.');
+      return NextResponse.json({ success: true, wasPublished: !!deleted.publicPayload && deleted.publicPayload.active !== false }, { headers: privateHeaders });
+    }
     async function deleteDraft(session?: ClientSession) {
       const result = await collection.deleteOne({
-        _id: `${kind}:${id}`, revision: Number(input.revision),
-        ...(kind === 'fabric' ? { $or: [{ publicPayload: { $exists: false } }, { 'publicPayload.active': false }] } : {}),
+        _id: 'design:' + id, revision: Number(input.revision),
       }, { session });
       if (!result.deletedCount) throw new HttpError(409, 'This draft has changed. Reload before deleting.');
-      if (session) await reconcileFabricImages(kind === 'fabric' ? id : 'design:' + id, [], actor.id, session);
+      if (session) await reconcileFabricImages('design:' + id, [], actor.id, session);
     }
-    const design = kind === 'design' ? await collection.findOne({ _id: 'design:' + id, revision: Number(input.revision) }, { projection: { gallery: 1 } }) : null;
-    if (kind === 'fabric' || design?.gallery?.length) await withFabricImageTransaction(deleteDraft);
+    const design = await collection.findOne({ _id: 'design:' + id, revision: Number(input.revision) }, { projection: { gallery: 1 } });
+    if (design?.gallery?.length) await withFabricImageTransaction(deleteDraft);
     else await deleteDraft();
     return NextResponse.json({ success: true }, { headers: privateHeaders });
   } catch (error) { return failure(error); }

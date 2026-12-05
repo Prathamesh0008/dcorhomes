@@ -8,6 +8,7 @@ import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { draftImageName, fabricImagePaths } from '@/lib/fabric-images';
 import schema from '@/lib/curtains/supplier-catalogue.schema.json';
 import { HttpError } from './http';
+import { knownFabricLibraryImage } from './fabric-library';
 
 // Public catalogue reads use repository content exclusively; no network or persistence.
 export async function allFabricRecords(): Promise<FabricRecord[]> { return structuredClone(catalogueRecords); }
@@ -30,6 +31,8 @@ function validate(value:unknown,rule:Rule,at:string,allowDraftImages:boolean):vo
  else if(value&&typeof value==='object'){const object=value as Record<string,unknown>;for(const key of rule.required||[])if(object[key]===undefined)bad(`${key} is required`);for(const key of Object.keys(object))if(!rule.properties?.[key])bad(`unknown field ${key}`);for(const [key,sub]of Object.entries(rule.properties||{}))validate(object[key],sub,`${at}.${key}`,allowDraftImages);}
 }
 async function imageExists(src:string) {
+ const libraryImage = knownFabricLibraryImage(src);
+ if(libraryImage !== undefined)return libraryImage;
  if(!/^\/images\/[a-zA-Z0-9_./-]+\.(jpg|jpeg|png|webp|avif)$/.test(src))return false;
  const resolved=path.resolve('public','.'+src),root=path.resolve('public','images')+path.sep;
  return resolved.startsWith(root)&&existsSync(resolved);

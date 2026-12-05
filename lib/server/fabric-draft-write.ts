@@ -1,6 +1,7 @@
+// lib\server\fabric-draft-write.ts
 import 'server-only';
 import type { ClientSession, InsertOneModel, UpdateOneModel } from 'mongodb';
-import { draftCollection, type DraftDocument } from './admin-drafts';
+import { draftCollection, notDeleted, type DraftDocument } from './admin-drafts';
 import { reconcileFabricImages } from './fabric-draft-images';
 import { fabricImagePaths } from '@/lib/fabric-images';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
@@ -18,7 +19,7 @@ export async function writeFabricDrafts(entries: FabricWrite[], actor: string, s
     };
     return revision === 0
       ? { insertOne: { document: { _id: key, ...fields } } as InsertOneModel<DraftDocument> }
-      : { updateOne: { filter: { _id: key, revision }, update: { $set: fields } } as UpdateOneModel<DraftDocument> };
+      : { updateOne: { filter: { _id: key, revision, ...notDeleted }, update: { $set: fields } } as UpdateOneModel<DraftDocument> };
   });
   try {
     const result = await collection.bulkWrite(operations, { session, ordered: true });
@@ -32,6 +33,6 @@ export async function writeFabricDrafts(entries: FabricWrite[], actor: string, s
     { session, projection: { id: 1, publicPayload: 1 } }).toArray() : [];
   const publicImages = new Map(snapshots.map(row => [row.id, fabricImagePaths(row.publicPayload!)]));
   for (const { payload } of entries) {
-    await reconcileFabricImages(payload.id, [...new Set([...fabricImagePaths(payload), ...(publicImages.get(payload.id) || [])])], actor, session);
+    await reconcileFabricImages(payload.id, [...new Set([...fabricImagePaths(payload), ...(publicImages.get(payload.id) || [])])], actor, session, payload.productImageFirst !== undefined);
   }
 }

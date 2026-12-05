@@ -121,7 +121,7 @@ export async function stageFabricImage(request: NextRequest, name: string, uploa
   }
 }
 
-export async function reconcileFabricImages(fabricId: string, paths: string[], uploader: string, session: ClientSession) {
+export async function reconcileFabricImages(fabricId: string, paths: string[], uploader: string, session: ClientSession, preserveDetached = false) {
   const names = paths.flatMap(path => draftImageName(path) ?? []);
   const collection = await images();
   if (names.length) {
@@ -132,7 +132,9 @@ export async function reconcileFabricImages(fabricId: string, paths: string[], u
     const { matchedCount } = await collection.updateMany(attachable, { $unset: { expiresAt: '' } }, { session });
     if (matchedCount !== names.length) throw new HttpError(400, 'One or more draft images are missing. Replace them and save again.');
   }
-  await collection.deleteMany({ fabricId, _id: { $nin: names }, expiresAt: { $exists: false } }, { session });
+  if (!preserveDetached) {
+    await collection.deleteMany({ fabricId, _id: { $nin: names }, expiresAt: { $exists: false } }, { session });
+  }
 }
 
 export async function attachableFabricImages(names: string[], uploader: string) {

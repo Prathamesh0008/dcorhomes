@@ -15,7 +15,10 @@ import FabricQuote from './FabricQuote';
 import FabricSpecifications from './FabricSpecifications';
 import Container from '@/components/ui/Container';
 import { previewHex, studioShadeImage } from '@/lib/manual-visualizer/published-material';
-export default function FabricDetail({record,published,category,initialVariant,canonicalUrl,whatsappNumber}:{record:FabricRecord;published?:boolean;category:FabricCategory|undefined;initialVariant?:string;canonicalUrl:string;whatsappNumber?:string}) {
+import { useLiveFabrics } from '@/lib/curtains/use-live-fabrics';
+export default function FabricDetail({record:initialRecord,published,category,initialVariant,canonicalUrl,whatsappNumber}:{record:FabricRecord;published?:boolean;category:FabricCategory|undefined;initialVariant?:string;canonicalUrl:string;whatsappNumber?:string}) {
+ const liveImages=useLiveFabrics<Pick<FabricRecord,'id'|'images'|'colors'|'productImageFirst'>|null>(published ? undefined : new URLSearchParams({imageRecord:initialRecord.id}).toString());
+ const record=liveImages ? {...initialRecord,...liveImages} : initialRecord;
  const records=useFabricRecords(),router=useRouter(),variants=activeVariants(record),[variantId,setVariantId]=useState(variants.find(v=>v.id===initialVariant)?.id||variants.find(v=>v.available!==false)?.id||variants[0]?.id||''),[target,setTarget]=useState<'main'|'sheer'>(record.usage[0]);
  const variant=variants.find(v=>v.id===variantId),photos=variantPhotos(record,variantId,published),productUrl=canonicalUrl+(variant?`?shade=${encodeURIComponent(variant.id)}${published?'&live=1':''}`:''),message=fabricEnquiry(record,variant,productUrl),whatsapp=whatsappHref(whatsappNumber,message);
  const canVisualize=record.active!==false&&record.usage.includes(target)&&variant&&variant.available!==false&&

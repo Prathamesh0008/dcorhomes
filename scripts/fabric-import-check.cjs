@@ -200,7 +200,35 @@ async function run() {
   await button('SIGN IN');
   await until('location.pathname === "/admin"', 'sign-in redirect');
   await visit('/admin/fabrics');
-  await button('Add Fabric');
+  stage = 'responsive catalogue toolbar, reload and Excel download';
+  const toolbar = 'document.querySelector(\'[aria-label="Fabric catalogue actions"]\')';
+  await until(toolbar, 'catalogue toolbar');
+  for (const width of [390, 1440]) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    const layout = await evaluate(`(() => {
+      const controls = [...(${toolbar}).querySelectorAll('a, button')];
+      return {
+        labels: controls.map(control => control.textContent.trim()),
+        fits: controls.every(control => {
+          const bounds = control.getBoundingClientRect();
+          return bounds.left >= 0 && bounds.right <= window.innerWidth && bounds.height >= 44;
+        }),
+      };
+    })()`);
+    assert.deepEqual(layout.labels, ['Export Excel', 'Reload Records', 'Import Excel', 'Import From Images', 'Add Fabric']);
+    assert.ok(layout.fits, `Catalogue actions should fit at ${width}px`);
+  }
+  await call('Emulation.clearDeviceMetricsOverride');
+  await button('Reload Records', toolbar);
+  await until('document.body.innerText.includes("Records reloaded.")', 'catalogue reload confirmation');
+  const exportExcelPath = path.join(output, 'dcorhome-fabrics.xlsx');
+  if (fs.existsSync(exportExcelPath)) fs.unlinkSync(exportExcelPath);
+  await evaluate(`(${toolbar}).querySelector('a[download]').click()`);
+  await waitFor(() => fs.existsSync(exportExcelPath), 'downloaded catalogue workbook');
+  const toolbarWorkbook = new Workbook();
+  await toolbarWorkbook.xlsx.readFile(exportExcelPath);
+  assert.ok(toolbarWorkbook.getWorksheet('Fabrics').rowCount > 1);
+  await button('Add Fabric', toolbar);
   await until('document.querySelector("form h2")?.textContent === "Add Fabric"', 'manual fabric form');
   const field = name => 'Array.from(document.querySelectorAll("form label")).find(label => label.firstChild?.textContent.trim().toLowerCase() === ' + JSON.stringify(name.toLowerCase()) + ')';
   stage = 'manual fabric creation, generated shade, publishing and refresh';
@@ -215,7 +243,7 @@ async function run() {
   await fill('input', 'SILK-401', field('Sku'));
   await evaluate(`[...(${field('Usage')}).querySelectorAll('label')].find(label=>label.textContent.trim()==='sheer').querySelector('input').click()`);
   await button('Save', fabricForm);
-  await until('document.querySelector("form").textContent.includes("Upload at least one fabric image")', 'required image message');
+  await until('document.querySelector("form").textContent.includes("Upload or select at least one fabric image")', 'required image message');
   const fabricImage1 = path.join(output, 'manual-view.png');
   const fabricImage2 = path.join(output, 'manual-cover.png');
   await Promise.all([
@@ -734,16 +762,15 @@ async function run() {
   assert.equal((await api('/api/catalogue', { anonymous: true }).then(response => response.json())).categories.some(category => category.id === 'new-weave'), false);
 
   stage = 'CSV download, template and re-import';
-  const exportCsvPath = path.join(output, 'dcorhome-fabrics.csv');
-  if (fs.existsSync(exportCsvPath)) fs.unlinkSync(exportCsvPath);
-  await evaluate('Array.from(document.querySelectorAll("a[download]")).find(link => link.textContent.trim() === "Export CSV").click()');
-  await waitFor(() => fs.existsSync(exportCsvPath), 'downloaded catalogue CSV');
+  const csvExport = await api('/api/admin/fabric-export?format=csv');
+  assert.equal(csvExport.status, 200);
+  assert.match(csvExport.headers.get('content-disposition'), /dcorhome-fabrics\.csv/);
   const availableCategories = await json(await categoryApi('categories'));
   async function parseCsvRows(bytes) {
     const sheet = await json(await parse(bytes, 'csv'));
     return mapFabricRows(sheet, detectFabricColumns(sheet.headers), base, availableCategories);
   }
-  const roundTrip = await parseCsvRows(fs.readFileSync(exportCsvPath));
+  const roundTrip = await parseCsvRows(Buffer.from(await csvExport.arrayBuffer()));
   assert.ok(roundTrip.some(({ payload }) => payload.categoryId === 'unclassified' && payload.category === 'Other curtain fabrics'));
   assert.ok(roundTrip.some(({ payload }) => payload.categoryId === 'new-weave' && payload.category === 'New Weave'));
   assert.deepEqual(roundTrip.find(({ payload }) => payload.id === 'bulk-linen').payload, republished.payload);
@@ -846,12 +873,216 @@ async function run() {
   await json(await publishDraft(saved.id, activeRevision + 1));
   assert.equal((await liveSearch(displayId)).result.total, 0);
   assert.equal((await api(publicImportImage, { anonymous: true })).status, 404);
+
+  stage = 'curated Curtains and Sheer image replacement';
+  const libraryEndpoint = '/api/admin/fabric-library';
+  assert.equal((await api(libraryEndpoint, { anonymous: true })).status, 401);
+  const library = await json(await api(libraryEndpoint));
+  for (const [label, folder] of Object.entries({ Curtains: 'curtains1', Sheer: 'sheer' })) {
+    const directory = path.join('public', 'images', folder);
+    const expected = fs.existsSync(directory) ? fs.readdirSync(directory, { withFileTypes: true })
+      .filter(file => file.isFile() && /\.(?:jpe?g|png|webp|avif)$/i.test(file.name)).map(file => file.name).sort() : [];
+    assert.deepEqual(library[label].map(image => image.name).sort(), expected);
+  }
+  if (library.Curtains.length && library.Sheer.length) {
+    const curtains = library.Curtains[0], sheer = library.Sheer[0];
+    const original = '/images/linen-detail.jpg', secondaryImage = '/images/dark-textile.jpg';
+    const galleryFixture = { ...fixture('image-library-test', 'Image Library Fixture'), sku: 'GALLERY-001', weightGsm: 210,
+      images: [original], colors: [{ ...fixture('unused').colors[0], mainImage: original, textureImage: secondaryImage }] };
+    const saveGallery = (payload, revision, imageEdits) => api('/api/admin/drafts', { method: 'POST', body: {
+      kind: 'fabric', id: payload.id, name: payload.name, payload, revision,
+      ...(imageEdits === undefined ? {} : { editor: 'basic', imageEdits }),
+    } });
+    await json(await saveGallery(galleryFixture, 0));
+    await json(await publishDraft(galleryFixture.id, 1));
+    await json(await saveGallery({ ...galleryFixture, images: [curtains.path, curtains.path] }, 2, []), 400);
+    await json(await saveGallery({ ...galleryFixture, images: ['/images/fabric-library/sheer/missing.webp'] }, 2, []), 400);
+    await visit('/admin/fabrics');
+    const fixtureCard = '[...document.querySelectorAll("article")].find(card=>card.querySelector("h2")?.textContent==="Image Library Fixture")';
+    await button('Edit Fabric', fixtureCard);
+    const assigned = filename => `[...document.querySelectorAll('[aria-label="Fabric Images"] li')].find(node=>node.querySelector('p')?.textContent===${JSON.stringify(filename)})`;
+    const picker = 'document.querySelector(\'[aria-label="Fabric image library"]\')';
+    await button('Replace from gallery', assigned('linen-detail.jpg'));
+    await button(curtains.name, picker);
+    await until(picker + '?.querySelector("img[alt]:not([alt=\'\'])")?.naturalWidth > 0', 'selected library image preview');
+    await button('Replace with this image', picker);
+    await button('Choose from gallery');
+    await button(curtains.name + ' · Assigned', picker);
+    assert.ok(await evaluate(picker + ' && [...' + picker + '.querySelectorAll("button")].some(button=>button.disabled&&button.textContent==="Already assigned")'));
+    await button('Sheer', picker);
+    await button(sheer.name, picker);
+    await button('Add this image', picker);
+    await button('Set as cover', assigned(sheer.path.split('/').pop()));
+    await button('Remove', assigned('dark-textile.jpg'));
+    assert.equal(await evaluate('document.querySelector("dialog[open]") === null'), true);
+    await button('Save', fabricForm);
+    await until('document.querySelector("dialog[open] h2")?.textContent === "Fabric Images Updated Successfully!"', 'confirmed image save');
+    await button('View Catalogue', 'document.querySelector("dialog[open]")');
+    await visit('/admin/fabrics');
+    await until(`(${fixtureCard})?.querySelector("img")?.getAttribute("src")===${JSON.stringify(sheer.path)}`, 'catalogue uses saved cover after reload');
+    const editedGallery = await drafts.findOne({ _id: 'fabric:' + galleryFixture.id });
+    assert.deepEqual(editedGallery.payload.images, [sheer.path, curtains.path]);
+    assert.deepEqual(editedGallery.payload.colors, [{ ...galleryFixture.colors[0], mainImage: curtains.path, textureImage: undefined }].map(shade =>
+      Object.fromEntries(Object.entries(shade).filter(([, value]) => value !== undefined))));
+    assert.equal(editedGallery.payload.weightGsm, galleryFixture.weightGsm);
+    assert.equal(editedGallery.payload.sku, galleryFixture.sku);
+    assert.deepEqual(editedGallery.publicPayload, editedGallery.payload);
+    const publicGallery = await liveSearch(galleryFixture.sku);
+    assert.deepEqual(publicGallery.result.items[0].fabric.images, [sheer.path, curtains.path]);
+    await call('Page.navigate', { url: base + '/collections?' + new URLSearchParams({ q: galleryFixture.sku }) });
+    await until(`[...document.querySelectorAll('[data-testid="swatch-card"]')].some(node=>node.textContent.includes(${JSON.stringify(galleryFixture.name)}) &&
+      node.querySelector('img')?.naturalWidth > 0 && decodeURIComponent(node.querySelector('img').getAttribute('src')).includes(${JSON.stringify(sheer.path)}))`,
+      'public swatch card shows the selected cover');
+    await visit('/collections/' + galleryFixture.id);
+    await until(`document.querySelector('[data-testid="fabric-viewer"] img')?.getAttribute('src')===${JSON.stringify(sheer.path)}`, 'product details use the selected primary image');
+    assert.equal((await api(original, { anonymous: true })).status, 200);
+    assert.equal((await api(secondaryImage, { anonymous: true })).status, 200);
+    for (const candidate of require('../data/catalogue/fabrics.json')) {
+      if (candidate.active === false || !candidate.images.length || await drafts.findOne({ _id: 'fabric:' + candidate.id })) continue;
+      await json(await saveGallery({ ...candidate, images: [sheer.path, ...candidate.images.slice(1)] }, 0, [[candidate.images[0], sheer.path]]));
+      const overlay = await drafts.findOne({ _id: 'fabric:' + candidate.id });
+      assert.equal(overlay.publicPayload.images[0], sheer.path);
+      await visit('/collections/' + candidate.slug);
+      await until(`document.querySelector('[data-testid="fabric-viewer"] img')?.getAttribute('src')===${JSON.stringify(sheer.path)}`, 'canonical repository product details refresh their cover');
+      break;
+    }
+    console.log('PASS: Curtains and Sheer selection, preview, replacement, primary image, removal, MongoDB persistence, and public cover.');
+  }
+  stage = 'deleting admin-added draft and published fabrics';
+  const deletion = (id, revision, options = {}) => api('/api/admin/drafts', { method: 'DELETE', body: { kind: 'fabric', id, revision }, ...options });
+  const adminSummary = () => api('/api/admin/drafts?kind=fabric&summary=1').then(response => json(response));
+  const storedManual = await drafts.findOne({ _id: draft._id });
+  await json(await api('/api/admin/drafts', { method: 'POST', body: {
+    kind: 'fabric', editor: 'basic', id: draft.id, name: storedManual.payload.name,
+    revision: storedManual.revision, payload: { ...storedManual.payload, active: true },
+  } }));
+  const beforeDelete = await adminSummary();
+  const liveItem = beforeDelete.items.find(item => item.id === draft.id);
+  const privateItem = beforeDelete.items.find(item => item.id === old.id);
+  const repositoryItem = beforeDelete.items.find(item => item.id === firstPublic.id);
+  assert.equal(liveItem.status, 'published');
+  assert.equal(privateItem.status, 'draft');
+  assert.equal(liveItem.canDelete && privateItem.canDelete, true);
+  assert.equal(repositoryItem.canDelete, false);
+  assert.equal((await deletion(draft.id, liveItem.revision, { anonymous: true })).status, 401);
+  assert.equal((await deletion(draft.id, liveItem.revision, { origin: 'https://example.invalid' })).status, 403);
+  assert.equal((await deletion(draft.id, liveItem.revision - 1)).status, 409);
+  assert.equal((await deletion(firstPublic.id, repositoryItem.revision)).status, 409);
+  assert.equal((await api(publicImage, { anonymous: true })).status, 200);
+  assert.ok((await liveSearch(draft.id)).result.items.some(item => item.fabric.id === draft.id));
+
+  await visit('/admin/fabrics');
+  const searchInput = 'input[placeholder="Search fabrics"]';
+  const deleteDialog = 'document.querySelector("dialog[open]")';
+  const counters = (total, published) => `[...document.querySelectorAll('p')].some(p=>p.textContent === 'Total Fabrics' && p.nextElementSibling?.textContent === '${total}') &&
+    [...document.querySelectorAll('p')].some(p=>p.textContent === 'Published Fabrics' && p.nextElementSibling?.textContent === '${published}')`;
+  async function openDelete(card, name) {
+    await fill(searchInput, name);
+    await until(card, 'fabric appears in the filtered admin catalogue');
+    await evaluate(card + '.querySelector("summary").click()');
+    await button('Delete Fabric', card);
+    await until(deleteDialog + '?.textContent.includes("Delete fabric?")', 'delete confirmation');
+  }
+  await openDelete(manualCard, 'Manual Silk Fixture');
+  await button('Cancel', deleteDialog);
+  assert.equal((await adminSummary()).items.length, beforeDelete.items.length);
+  // The menu remains focused after cancellation. Confirm from that same menu.
+  await button('Delete Fabric', manualCard);
+  await button('Delete Fabric', deleteDialog);
+  await until('document.querySelector("[role=status]")?.textContent.includes("Fabric Deleted Successfully!")', 'confirmed fabric deletion');
+  await until(counters(beforeDelete.items.length - 1, beforeDelete.publishedCount - 1), 'total and published counts update');
+  assert.ok(!(await adminSummary()).items.some(item => item.id === draft.id));
+  assert.equal((await api('/api/admin/drafts?kind=fabric&id=' + draft.id)).status, 404);
+  assert.equal((await api('/collections/' + draft.id, { anonymous: true })).status, 404);
+  assert.equal((await api('/collections/' + draft.id + '?live=1', { anonymous: true })).status, 404);
+  assert.equal((await liveSearch(draft.id)).result.total, 0);
+  assert.equal((await json(await api('/api/fabrics?q=' + draft.id, { anonymous: true }))).total, 0);
+  assert.equal((await api('/collections/' + firstPublic.id, { anonymous: true })).status, 200);
+  assert.equal((await api('/images/linen-detail.jpg', { anonymous: true })).status, 200);
+  assert.equal((await api(publicImage, { anonymous: true })).status, 404);
+  assert.ok(await db.collection('admin_fabric_draft_images').findOne({ _id: pending._id }));
+  for (const reference of receipts) assert.ok(await db.collection('enquiries').findOne({ reference }));
+  const archived = await drafts.findOne({ _id: draft._id });
+  assert.ok(archived.deletedAt instanceof Date);
+  assert.equal((await publishDraft(draft.id, archived.revision)).status, 409);
+
+  await openDelete(oldCard, 'Earlier Fabric');
+  await button('Delete Fabric', deleteDialog);
+  await until(counters(beforeDelete.items.length - 2, beforeDelete.publishedCount - 1), 'total count updates for a private draft');
+  const deletedDraft = await drafts.findOne({ _id: 'fabric:' + old.id });
+  assert.ok(deletedDraft.deletedAt instanceof Date);
+  assert.equal((await deletion(old.id, deletedDraft.revision)).status, 409);
+  const importedAgain = await json(await bulk([{ row: 20, token: randomUUID(), payload: old, revision: deletedDraft.revision }], true));
+  assert.equal(importedAgain[0].status, 'failed');
+  assert.match(importedAgain[0].message, /deleted/i);
+  const exportedAfterDelete = await json(await api('/api/admin/drafts?kind=fabric&export=1'));
+  assert.ok(exportedAfterDelete.every(item => item.id !== old.id && item.id !== draft.id));
+  await visit('/admin/fabrics');
+  assert.ok((await adminSummary()).items.every(item => item.id !== old.id && item.id !== draft.id));
+  await call('Page.navigate', { url: base + '/collections?' + new URLSearchParams({ q: draft.id }) });
+  await until('location.pathname === "/collections" && document.body.innerText.includes("No matching fabric shades") && !document.querySelector(\'[data-testid="swatch-card"]\')', 'deleted fabric is absent from public results');
+  console.log('PASS: draft and published deletion, cancellation, authorization, stale revisions, counts, public removal, preserved enquiries and images, and reserved IDs.');
+  stage = 'publishing one demo fabric per image from both library folders';
+  const sourceImages = Object.entries(library).flatMap(([category, images]) => images.map(image => ({ ...image, category })));
+  if (sourceImages.length) {
+    const beforeBulkImages = await adminSummary();
+    await visit('/admin/fabrics');
+    await button('Import From Images');
+    const bulkImagePanel = 'document.querySelector(\'[aria-label="Import from images"]\')';
+    await until(bulkImagePanel + '?.textContent.includes(' + JSON.stringify('Curtains (' + library.Curtains.length + ')') + ')', 'image import previews both folder groups');
+    await button('Select all', bulkImagePanel);
+    await button('Save and publish ' + sourceImages.length + ' fabrics', bulkImagePanel);
+    const publicationDialog = 'document.querySelector(\'dialog[aria-labelledby="fabric-library-published"][open]\')';
+    await until(publicationDialog + '?.textContent.includes("Fabrics Saved and Published Successfully!")', 'success after all image publications');
+    await button('View Catalogue', publicationDialog);
+    const ids = sourceImages.map(image => 'library-' + image.original.replace(/^\/images\//, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-$/, '').slice(0, 52));
+    const byId = new Map((await drafts.find({ id: { $in: ids } }).toArray()).map(row => [row.id, row]));
+    const summary = await adminSummary();
+    const created = summary.items.filter(row => ids.includes(row.id));
+    assert.equal(byId.size, sourceImages.length);
+    assert.equal(created.length, sourceImages.length);
+    assert.equal(summary.items.length, beforeBulkImages.items.length + sourceImages.length);
+    assert.equal(new Set(created.map(row => row.displayId)).size, sourceImages.length);
+    assert.equal(new Set([...byId.values()].map(row => row.payload.sku)).size, sourceImages.length);
+    for (const [index, image] of sourceImages.entries()) {
+      const row = byId.get(ids[index]);
+      const record = row.publicPayload;
+      assert.deepEqual(record, row.payload);
+      assert.equal(record.slug, ids[index]);
+      assert.equal(record.category, image.category);
+      assert.equal(record.categoryId, image.category.toLowerCase());
+      assert.equal(record.source, 'demo');
+      assert.deepEqual(record.images, [image.path]);
+      assert.equal(record.colors[0].mainImage, image.path);
+      assert.equal((await liveSearch(record.sku)).result.total, 1);
+      const page = await api('/collections/' + record.slug, { anonymous: true });
+      assert.equal(page.status, 200);
+      assert.ok((await page.text()).includes(record.sku));
+      assert.equal((await api(image.path, { anonymous: true })).status, 200);
+    }
+    for (const [label, images] of Object.entries(library)) {
+      const result = await json(await api('/api/fabrics?live=1&size=90&category=' + label.toLowerCase(), { anonymous: true }));
+      assert.equal(result.result.items.filter(item => ids.includes(item.fabric.id)).length, images.length);
+    }
+    await visit('/admin/fabrics');
+    await button('Import From Images');
+    await until(bulkImagePanel + '?.textContent.includes("Already in catalogue")', 'existing image products recognised after browser refresh');
+    await button('Select all', bulkImagePanel);
+    assert.ok(await evaluate(`[...document.querySelectorAll('section[aria-label="Import from images"] button')].some(button=>button.disabled && button.textContent==='Save and publish 0 fabrics')`));
+    const duplicate = byId.get(ids[0]).payload;
+    assert.equal((await api('/api/admin/drafts', { method: 'POST', body: {
+      kind: 'fabric', editor: 'basic', id: duplicate.id, name: duplicate.name, revision: 0, payload: duplicate,
+    } })).status, 409);
+    await visit('/admin/fabrics');
+    assert.equal((await adminSummary()).items.filter(row => ids.includes(row.id)).length, sourceImages.length);
+    console.log('PASS: all ' + sourceImages.length + ' library images created once each, published with unique references and SKUs, and available in Admin, category searches and product details.');
+  }
   assert.deepEqual(errors, []);
   console.log('PASS: CSV/XLSX round trips, embedded images, immediate admin and open public catalogue refresh, permissions, duplicate updates and field clearing, row accounting, confirmation popup, product zoom, enquiries and Studio handoff.');
 }
 
 run().catch(error => {
-  console.error('FAIL at ' + stage + ': ' + String(error.message).replace(/mongodb(?:\+srv)?:\/\/[^\s]+/g, '[redacted]'));
+  console.error('FAIL at ' + stage + ': ' + String(error.stack || error.message).replace(/mongodb(?:\+srv)?:\/\/[^\s]+/g, '[redacted]'));
   process.exitCode = 1;
 }).finally(async () => {
   socket?.close();

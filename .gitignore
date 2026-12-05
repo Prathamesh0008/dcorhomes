@@ -13,6 +13,7 @@ out
 
 .data/
 .test-data/
+/public/images/fabric-library/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

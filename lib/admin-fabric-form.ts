@@ -5,6 +5,12 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const shadeSlug = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
+// Client-side shape check only. The existing server validator must verify
+// the actual path against the approved library manifest before saving.
+export function isLibraryFabricImage(path: string) {
+  return /^\/images\/(?:curtains1|sheer|fabric-library\/(?:curtains1|sheer))\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.(?:jpe?g|png|webp|avif)$/i.test(path);
+}
+
 export function normalizeManualFabric(record: FabricInput): FabricInput {
   const colors = record.colors;
   if (!Array.isArray(colors)) return { ...record, ...(typeof record.name === 'string' ? { name: text(record.name) } : {}) };
@@ -32,7 +38,7 @@ export function basicFabricErrors(record: FabricInput, creating = false) {
   const supplier = record.source === 'supplier';
   if (supplier && !text(record.categoryId)) errors.categoryId = 'Choose a material category ID.';
   if ((supplier || creating) && !text(record.sku)) errors.sku = 'Enter the fabric SKU.';
-  if (creating && !imagePaths(record.images).some(path => draftImageName(path))) errors.images = 'Upload at least one fabric image.';
+  if (creating && !imagePaths(record.images).some(path => draftImageName(path) || isLibraryFabricImage(path))) errors.images = 'Upload or select at least one fabric image.';
   return errors;
 }
 

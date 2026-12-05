@@ -1,6 +1,7 @@
+// components\admin\FabricCatalogue.tsx
 "use client";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Plus, Search, RefreshCw, Download, Layers3, FileEdit, BookOpen, ImageIcon, MoreHorizontal, ArrowLeft, FileSpreadsheet } from 'lucide-react';
+import { Plus, Search, RefreshCw, Download, Layers3, FileEdit, BookOpen, ImageIcon, MoreHorizontal, ArrowLeft, FileSpreadsheet, Trash2 } from 'lucide-react';
 import schema from '@/lib/curtains/supplier-catalogue.schema.json';
 import dynamic from 'next/dynamic';
 import { useAdminData } from './AdminData';
@@ -12,21 +13,22 @@ import { uploadFabricImage } from '@/lib/fabric-image-upload';
 import { approvedImagePath, fabricPreviewImage, importedFabricShade, newFabricData } from '@/lib/fabric-import';
 import type { FabricImportEditor } from './FabricImport';
 import FabricImages, { type SelectedFabricImage } from './FabricImages';
+import FabricImageLibrary from './FabricImageLibrary';
+import FabricBulkImageImport from './FabricBulkImageImport';
 import { basicFabricErrors, fabricCover } from '@/lib/admin-fabric-form';
 import { CurtainDisplayId, dialogClass, useCatalogueDialog } from '@/components/design-catalogue/controls';
 import DesignSaveConfirmation, { type SavedDesignPreview } from '@/components/design-catalogue/DesignSaveConfirmation';
 import SavedImageGallery from '@/components/design-catalogue/SavedImageGallery';
 import { fabricCatalogueChanged } from '@/lib/curtains/swatch-query';
-const FabricExportModal = dynamic(() => import('./FabricExportModal'));
 const FabricImport = dynamic(() => import('./FabricImport'), { loading: () => <p role="status">Opening fabric import…</p> });
 const draftUrl = '/api/admin/drafts?kind=fabric';
 const listUrl = draftUrl + '&summary=1';
 type RecordData = Record<string, unknown>;
-type FabricDetail = { payload: RecordData; revision: number; displayId?: string; live?: boolean };
+type FabricDetail = { payload: RecordData; revision: number; displayId?: string; live?: boolean; repository?: boolean };
 type Rule = { type?: string; enum?: string[]; items?: { type?: string; enum?: string[] }; minimum?: number; maximum?: number; exclusiveMinimum?: number };
 const fields = schema.items.properties as Record<string, Rule>;
 const basic = ['id', 'name', 'category', 'categoryId', 'description', 'source', 'active', 'sku', 'usage', 'compatibleHeadingStyles'];
-const propertyKeys = Object.keys(fields).filter(key => !basic.includes(key) && !['id', 'slug', 'images', 'colors', 'customProperties'].includes(key));
+const propertyKeys = Object.keys(fields).filter(key => !basic.includes(key) && !['id', 'slug', 'images', 'colors', 'customProperties', 'productImageFirst'].includes(key));
 const hasValue = (value: unknown) => value !== undefined && value !== null && value !== '' && (!Array.isArray(value) || value.length > 0);
 const objectValue = (value: unknown): RecordData => value && typeof value === 'object' && !Array.isArray(value) ? value as RecordData : {};
 const control = 'mt-1.5 min-h-11 w-full min-w-0 rounded-lg border border-[#DFE4DA] bg-white px-3 py-2 text-sm outline-none focus:border-[#20372E]';
@@ -120,22 +122,45 @@ function PreviewDialog({ record, displayId, close }: { record: RecordData; displ
     </div>
   </dialog>;
 }
+function DeleteFabricDialog({ item, busy, close, confirm }: { item: Item; busy: boolean; close: () => void; confirm: () => void }) {
+  const dialog = useCatalogueDialog();
+  const titleId = useId(), descriptionId = useId();
+  return <dialog ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId} className={dialogClass + ' sm:max-w-sm'}
+    onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
+    <div className="space-y-4 p-5">
+      <h2 id={titleId} className="m-0 text-lg font-medium">Delete fabric?</h2>
+      <p id={descriptionId} className="break-words text-sm">
+        Delete {item.name} from the Fabric Catalogue? This also removes its public listing if it is published.
+      </p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" autoFocus className={secondary} disabled={busy} onClick={close}>Cancel</button>
+        <button type="button" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#99463b] px-4 text-sm font-medium text-white disabled:opacity-50"
+          disabled={busy} onClick={confirm}><Trash2 size={16} aria-hidden="true"/>{busy ? 'Deleting…' : 'Delete Fabric'}</button>
+      </div>
+    </div>
+  </dialog>;
+}
+
 export default function FabricCatalogue() {
   const adminData = useAdminData();
   const [list, setList] = useState(() => adminData.cached<FabricList>(listUrl)), [page, setPage] = useState(1);
   const [loading, setLoading] = useState(!list), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [refreshing, setRefreshing] = useState(false);
-  const [query, setQuery] = useState(''), [category, setCategory] = useState('all'), [status, setStatus] = useState('all'), [exportOpen, setExportOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Item | null>(null);
+  const [query, setQuery] = useState(''), [category, setCategory] = useState('all'), [status, setStatus] = useState('all');
   const [editing, setEditing] = useState(false), [editingId, setEditingId] = useState(''), [revision, setRevision] = useState(0), [json, setJson] = useState(''), [initial, setInitial] = useState(''), [preview, setPreview] = useState<{ record: RecordData; displayId: string } | null>(null);
   const [displayId, setDisplayId] = useState<string>();
   const [live, setLive] = useState(false);
+  const [repository, setRepository] = useState(false);
+  const [libraryTarget, setLibraryTarget] = useState<string | null>();
+  const [imageEdits, setImageEdits] = useState<[string, string | null][]>([]);
   const [saved, setSaved] = useState<{ item: SavedDesignPreview; title: string; message: string; notice?: string; added?: boolean } | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const saving = useRef(false), form = useRef<HTMLFormElement>(null);
   const [addedKeys, setAddedKeys] = useState<string[]>([]);
   const [propertyToAdd, setPropertyToAdd] = useState('');
-  const [exporting, setExporting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [bulkImagesOpen, setBulkImagesOpen] = useState(false);
   const [importSaved, setImportSaved] = useState(false);
   const [importEditing, setImportEditing] = useState<FabricImportEditor | null>(null);
   const [selectedImages, setSelectedImages] = useState<Record<string, SelectedFabricImage>>({});
@@ -198,7 +223,8 @@ export default function FabricCatalogue() {
       setAddedKeys([]); setPropertyToAdd('');
       const text = JSON.stringify(detail.payload, null, 2);
       setJson(text); setInitial(text); setEditingId(item?.id || ''); setRevision(detail.revision); setEditing(true);
-      setDisplayId(detail.displayId); setLive(detail.live === true); setFieldErrors({});
+      setDisplayId(detail.displayId); setLive(detail.live === true); setRepository(detail.repository === true); setFieldErrors({});
+      setLibraryTarget(undefined); setImageEdits([]);
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to open fabric.'); }
     finally { setBusy(false); }
   }
@@ -228,25 +254,13 @@ export default function FabricCatalogue() {
   function fieldError(key: string) {
     return fieldErrors[key] && <span role="alert" className="mt-1 block text-xs text-[#99463b]">{fieldErrors[key]}</span>;
   }
-  async function exportAll() {
-    if (exporting || busy) return;
-    if (dirty && !window.confirm('Export saved records only? Unsaved edits will not be included.')) return;
-    setExporting(true); setMessage('');
-    try {
-      const response = await fetch(draftUrl + '&export=1', { cache: 'no-store' });
-      if (!response.ok) { const result = await response.json().catch(() => ({})); throw Error(result.error || 'Unable to export catalogue.'); }
-      const data: unknown = await response.json();
-      if (!Array.isArray(data)) throw Error('Unexpected catalogue export response.');
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-      const link = document.createElement('a'); link.href = url; link.download = 'fabrics.json'; document.body.appendChild(link); link.click(); link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setMessage('Catalogue download started. Saved records and their information are included.');
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to export catalogue.'); }
-    finally { setExporting(false); }
-  }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!record || busy || saving.current) return;
+    const original = parse(initial);
+    const changingImages = Boolean(editingId && !importEditing &&
+      (imageEdits.length || record.productImageFirst !== original?.productImageFirst ||
+        JSON.stringify(imagePaths(record.images)) !== JSON.stringify(imagePaths(original?.images))));
     const normalized = importEditing ? mapFabricImagePaths(record, path => approvedImagePath(path, window.location.origin)) as RecordData
       : { ...record, name: typeof record.name === 'string' ? record.name.trim() : record.name };
     if (importEditing?.duplicate && normalized.id !== importEditing.entry.payload.id) { setMessage('The stable ID of an existing fabric cannot be changed.'); return; }
@@ -279,7 +293,8 @@ export default function FabricCatalogue() {
       const response = await fetch('/api/admin/drafts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         kind: 'fabric', id: record.id, name: normalized.name, payload: normalized,
         revision: importEditing && record.id !== importEditing.entry.payload.id ? 0 : revision,
-        ...(importEditing ? { fabricImport: { row: importEditing.entry.row, token: importEditing.entry.token, update: false, clear: importEditing.entry.clear } } : { editor: 'basic' }),
+        ...(importEditing ? { fabricImport: { row: importEditing.entry.row, token: importEditing.entry.token, update: false, clear: importEditing.entry.clear } } :
+          { editor: 'basic', ...(changingImages ? { imageEdits } : {}) }),
       }) });
       const data = await fabricResponse(response);
       if (!response.ok) {
@@ -307,6 +322,8 @@ export default function FabricCatalogue() {
       notifyPublicCatalogue();
       const savedText = JSON.stringify(data.payload, null, 2);
       setJson(savedText); setInitial(savedText); setEditingId(item.id); setRevision(item.revision); setDisplayId(item.displayId);
+      setLibraryTarget(undefined); setImageEdits([]); setRepository(false);
+      if (item.status === 'published') setLive(true);
       setFieldErrors({});
       setList(previous => {
         const wasPublished = previous?.items.some(row => row.id === item.id && row.status === 'published');
@@ -316,8 +333,8 @@ export default function FabricCatalogue() {
       setPage(1); setQuery(''); setCategory('all'); setStatus('all');
       if (!editingId) setEditing(false);
       setSaved({ item: { name: item.name, displayId: item.displayId, image: fabricPreviewImage(item.record.images?.[0] ?? '') },
-        title: editingId ? 'Fabric updated' : 'Fabric Saved Successfully!',
-        message: editingId ? 'Fabric updated successfully!' : 'Your fabric has been added to the catalogue successfully.',
+        title: changingImages ? 'Fabric Images Updated Successfully!' : editingId ? 'Fabric updated' : 'Fabric Saved Successfully!',
+        message: changingImages ? 'Your fabric images have been saved.' : editingId ? 'Fabric updated successfully!' : 'Your fabric has been added to the catalogue successfully.',
         notice: !editingId && item.status === 'published' ? 'Fabric published successfully! It is now available on the public Fabrics page.' : undefined,
         added: !editingId });
       try {
@@ -326,10 +343,30 @@ export default function FabricCatalogue() {
     } catch (e) { setMessage(e instanceof Error ? e.message : 'Unable to save draft.'); } finally { saving.current = false; setBusy(false); }
   }
   async function remove(item: Item) {
-    if (!window.confirm('Remove this private draft? Published records are preserved.')) return;
+    if (saving.current) return;
+    saving.current = true;
     setBusy(true); setMessage('');
-    try { const response = await fetch('/api/admin/drafts', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'fabric', id: item.id, revision: item.revision }) }); const data = await response.json(); if (!response.ok) throw Error(data.error || 'Unable to remove draft.'); await reload(); setMessage('Draft removed. Published records are preserved.'); }
-    catch (e) { setMessage(e instanceof Error ? e.message : 'Unable to remove draft.'); } finally { setBusy(false); }
+    try {
+      const response = await fetch('/api/admin/drafts', { method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'fabric', id: item.id, revision: item.revision }) });
+      const data = await fabricResponse(response);
+      if (!response.ok) throw Error(data.error || 'Unable to delete fabric.');
+      setList(previous => previous && {
+        items: previous.items.filter(row => row.id !== item.id),
+        publishedCount: Math.max(0, previous.publishedCount - Number(data.wasPublished === true)),
+      });
+      setDeleteTarget(null);
+      setMessage('Fabric Deleted Successfully!');
+      notifyPublicCatalogue();
+      try { await reload(); }
+      catch { setMessage('Fabric Deleted Successfully! Use Reload records to refresh the catalogue counts.'); }
+    } catch (error) {
+      setDeleteTarget(null);
+      setMessage(error instanceof Error ? error.message : 'Unable to delete fabric.');
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
   }
   async function publish(item: Item) {
     if (saving.current || !window.confirm(`Publish ${item.name} to the public Fabrics page?`)) return;
@@ -383,6 +420,9 @@ export default function FabricCatalogue() {
   const shownKeys = propertyKeys.filter(key => addedKeys.includes(key) || hasValue(record?.[key]));
   const shades = Array.isArray(record?.colors) ? record.colors.map(objectValue) : [];
   const gallery = imagePaths(record?.images);
+  const canBrowse = !importEditing;
+  const editingExistingImages = Boolean(editingId && canBrowse);
+  const assignedImages = editingExistingImages && record ? fabricImagePaths(record) : gallery;
   const shadeUses = shades.flatMap((shade, index) => (['swatchImage', 'textureImage'] as const).map(field => ({
     value: `${index}:${field}`,
     label: `${String(shade.name || shade.colorCode || `Shade ${index + 1}`)} · ${field === 'swatchImage' ? 'Swatch' : 'Texture'}`,
@@ -391,17 +431,47 @@ export default function FabricCatalogue() {
   const custom = Array.isArray(record?.customProperties) ? record.customProperties.map(objectValue) : [];
   function editImage(index: number, replacement?: string) {
     if (!record) return;
-    const path = gallery[index];
-    const images = gallery.flatMap((item, i) => i !== index ? [item] : replacement ? [replacement] : []);
-    const next = importEditing && draftImageName(path) && !images.includes(path)
+    const path = assignedImages[index];
+    if (!path || (replacement && assignedImages.includes(replacement))) return;
+    const images = gallery.flatMap(item => item !== path ? [item] : replacement ? [replacement] : []);
+    const next = editingExistingImages || importEditing && draftImageName(path) && !images.includes(path)
       ? mapFabricImagePaths(record, value => value === path ? replacement : value)
       : record;
+    if (editingExistingImages) {
+      const original = parse(initial);
+      const targets = original ? fabricImagePaths(original) : [];
+      setImageEdits(previous => {
+        const next = new Map(previous);
+        for (const originalPath of targets) {
+          if ((next.has(originalPath) ? next.get(originalPath) : originalPath) !== path) continue;
+          if (originalPath === replacement) next.delete(originalPath);
+          else next.set(originalPath, replacement ?? null);
+        }
+        return [...next];
+      });
+    }
+    if (libraryTarget === path) setLibraryTarget(undefined);
     setJson(JSON.stringify({ ...next, images }, null, 2));
+    setFieldErrors(previous => Object.fromEntries(Object.entries(previous).filter(([field]) => field !== 'images')));
     const old = selectedImages[path];
     if (old && !images.includes(path)) {
       if (selectedImageUrls.current.delete(old.preview)) URL.revokeObjectURL(old.preview);
       setSelectedImages(previous => { const next = { ...previous }; delete next[path]; return next; });
     }
+  }
+  function chooseLibraryImage(path: string) {
+    if (assignedImages.includes(path)) return;
+    if (libraryTarget) editImage(assignedImages.indexOf(libraryTarget), path);
+    else update('images', [...gallery, path]);
+    setLibraryTarget(undefined);
+  }
+  function selectCover(index: number) {
+    const path = assignedImages[index];
+    if (!record || !path) return;
+    const images = [path, ...gallery.filter(value => value !== path)];
+    if (!editingExistingImages) return update('images', images);
+    setJson(JSON.stringify({ ...record, images, productImageFirst: true }, null, 2));
+    setFieldErrors(previous => Object.fromEntries(Object.entries(previous).filter(([field]) => field !== 'images')));
   }
   function selectImages(files: SelectedFabricImage[], index?: number) {
     files.forEach(file => selectedImageUrls.current.add(file.preview));
@@ -415,11 +485,48 @@ export default function FabricCatalogue() {
   function changeCustom(index: number, key: string, value: string) {
     update('customProperties', custom.map((entry, i) => i === index ? { ...entry, [key]: value } : entry));
   }
-  return <div className="min-w-0 space-y-6 text-[#20372E]"><div className="flex flex-wrap items-end justify-between gap-4"><div><p className="mb-2 text-[10px] uppercase tracking-[.22em] text-[#738377]">Administration</p><h1 className="text-3xl font-medium tracking-tight">Fabric Catalogue</h1><p className="mt-2 text-sm text-[#738377]">Manage private fabric drafts and prepare catalogue changes for review.</p></div><div className="flex flex-wrap gap-2"><button type="button" className={secondary} disabled={exporting || busy} onClick={() => void exportAll()}><Download size={16}/>{exporting ? "Exporting…" : "Export catalogue"}</button><button type="button" className={secondary} onClick={() => setExportOpen(true)}>Export selected</button><a className={secondary} download href="/api/admin/fabric-export?format=csv"><Download size={16}/>Export CSV</a><a className={secondary} download href="/api/admin/fabric-export?format=xlsx"><Download size={16}/>Export Excel</a><button type="button" disabled={busy || loading || refreshing} className={secondary} onClick={() => { setRefreshing(true); void reload().then(() => setMessage('Records reloaded.')).catch(e => setMessage(e.message)).finally(() => setRefreshing(false)); }}><RefreshCw size={16}/>Reload records</button><button type="button" className={secondary} disabled={busy || importOpen} onClick={openImport}><FileSpreadsheet size={16}/>Import Excel</button><button type="button" className={primary} disabled={busy || importOpen} onClick={() => void open()}><Plus size={16}/>Add Fabric</button></div></div>
-  {exportOpen && <FabricExportModal currentId={editing ? editingId : ''} close={() => setExportOpen(false)}/>}
+  return <div className="min-w-0 space-y-6 text-[#20372E]">
+    <div className="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <p className="mb-2 text-[10px] uppercase tracking-[.22em] text-[#738377]">Administration</p>
+        <h1 className="text-3xl font-medium tracking-tight">Fabric Catalogue</h1>
+        <p className="mt-2 text-sm text-[#738377]">Manage private fabric drafts and prepare catalogue changes for review.</p>
+      </div>
+      <div role="group" aria-label="Fabric catalogue actions" className="flex max-w-full flex-wrap items-stretch gap-2">
+        <a className={secondary} download href="/api/admin/fabric-export?format=xlsx">
+          <Download size={16}/>Export Excel
+        </a>
+        <button type="button" className={secondary} disabled={busy || loading || refreshing} onClick={() => {
+          setRefreshing(true);
+          void reload()
+            .then(() => setMessage('Records reloaded.'))
+            .catch(e => setMessage(e.message))
+            .finally(() => setRefreshing(false));
+        }}>
+          <RefreshCw size={16}/>Reload Records
+        </button>
+        <button type="button" className={secondary} disabled={busy || importOpen || bulkImagesOpen} onClick={openImport}>
+          <FileSpreadsheet size={16}/>Import Excel
+        </button>
+        <button type="button" className={secondary} disabled={busy || refreshing || editing || importOpen || bulkImagesOpen || loading} onClick={() => setBulkImagesOpen(true)}>
+          <ImageIcon size={16}/>Import From Images
+        </button>
+        <button type="button" className={primary} disabled={busy || importOpen || bulkImagesOpen} onClick={() => void open()}>
+          <Plus size={16}/>Add Fabric
+        </button>
+      </div>
+    </div>
   {!editing && message && <p role="status" className="rounded-lg border border-[#DFE4DA] bg-white p-3 text-sm">{message}</p>}
   {importOpen && <div hidden={editing}><FabricImport close={() => setImportOpen(false)} addAnother={() => { setImportOpen(false); void open(); }} addingDisabled={busy || refreshing} edit={editImport} refresh={refreshImportedRecords}/></div>}
-  {importOpen && !importSaved && !editing ? null : editing ? <><button type="button" className={secondary} disabled={busy} onClick={closeEditor}><ArrowLeft size={16}/>{importEditing ? 'Back to import' : 'Back to catalogue'}</button><form ref={form} onSubmit={save} className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]"><fieldset disabled={busy} className="m-0 min-w-0 space-y-4 p-0"><div className="rounded-xl border border-[#DFE4DA] bg-white p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="m-0 text-lg font-medium">{editingId ? 'Edit Fabric' : 'Add Fabric'}</h2><CurtainDisplayId value={displayId}/></div></div>{importEditing && <p className="mt-2 text-xs">Spreadsheet row {importEditing.entry.row}{importEditing.duplicate ? ' ? Existing ' + importEditing.duplicate + '. Use the import preview to approve updates.' : ''}</p>}<p className="mt-1 text-xs text-[#738377]">{importEditing || editingId && !live ? 'Changes remain private drafts.' : editingId ? 'Saving updates this fabric on the public Fabrics page while it is active.' : 'Saving publishes this fabric and its photos to the Fabrics page.'}</p><h3 className="mb-4 mt-6 text-sm font-medium">Basic Information</h3>{record ? <div className="grid gap-4 sm:grid-cols-2">{basic.filter(key => importEditing || !['id', 'categoryId'].includes(key) && (editingId ? key !== 'source' : key !== 'active')).map(field)}</div> : <p role="alert" className="text-sm text-[#99463b]">Unable to load the fabric fields.</p>}</div><div data-invalid={Boolean(fieldErrors.images)} className="rounded-xl data-[invalid=true]:outline data-[invalid=true]:outline-[#99463b]">{fieldError('images')}<FabricImages paths={gallery} selected={selectedImages} shades={importEditing ? shadeUses : []} disabled={busy || !record} onSelect={selectImages} onRemove={editImage} onCover={index => update('images', [gallery[index], ...gallery.filter((_, i) => i !== index)])} onShade={(value, path) => {
+  {bulkImagesOpen && <FabricBulkImageImport close={() => setBulkImagesOpen(false)} existingIds={list?.items.map(item => item.id) ?? []} refresh={async () => { notifyPublicCatalogue(); await refreshSavedRecords(); }}/> }
+  {bulkImagesOpen || importOpen && !importSaved && !editing ? null : editing ? <><button type="button" className={secondary} disabled={busy} onClick={closeEditor}><ArrowLeft size={16}/>{importEditing ? 'Back to import' : 'Back to catalogue'}</button><form ref={form} onSubmit={save} className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]"><fieldset disabled={busy} className="m-0 min-w-0 space-y-4 p-0"><div className="rounded-xl border border-[#DFE4DA] bg-white p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="m-0 text-lg font-medium">{editingId ? 'Edit Fabric' : 'Add Fabric'}</h2><CurtainDisplayId value={displayId}/></div></div>{importEditing && <p className="mt-2 text-xs">Spreadsheet row {importEditing.entry.row}{importEditing.duplicate ? ' ? Existing ' + importEditing.duplicate + '. Use the import preview to approve updates.' : ''}</p>}<p className="mt-1 text-xs text-[#738377]">{repository ? 'Image changes are applied to this published fabric when saved.' : importEditing || editingId && !live ? 'Changes remain private drafts.' : editingId ? 'Saving updates this fabric on the public Fabrics page while it is active.' : 'Saving publishes this fabric and its photos to the Fabrics page.'}</p><h3 className="mb-4 mt-6 text-sm font-medium">Basic Information</h3>{record ? <div className="grid gap-4 sm:grid-cols-2">{basic.filter(key => importEditing || !['id', 'categoryId'].includes(key) && (editingId ? key !== 'source' : key !== 'active')).map(field)}</div> : <p role="alert" className="text-sm text-[#99463b]">Unable to load the fabric fields.</p>}</div><div data-invalid={Boolean(fieldErrors.images)} className="rounded-xl data-[invalid=true]:outline data-[invalid=true]:outline-[#99463b]">{fieldError('images')}<FabricImages
+      paths={assignedImages} selected={selectedImages} shades={importEditing ? shadeUses : []} disabled={busy || !record}
+      onSelect={selectImages} onRemove={editImage} cover={editingExistingImages && record?.productImageFirst !== true ? undefined : gallery[0]}
+      onCover={selectCover}
+      onBrowse={canBrowse ? index => setLibraryTarget(index === undefined ? null : assignedImages[index]) : undefined}
+      library={canBrowse && libraryTarget !== undefined && <FabricImageLibrary key={libraryTarget ?? 'add'} assigned={assignedImages}
+        replacing={libraryTarget ?? undefined} onChoose={chooseLibraryImage} onClose={() => setLibraryTarget(undefined)}/>}
+      onShade={(value, path) => {
       const [index, field] = value.split(':');
       if (field) changeShade(Number(index), field, path);
     }}>{importEditing && record && field('images')}</FabricImages></div>{importEditing && <><section aria-label="Colour shades" data-invalid={Boolean(fieldErrors.colors)} className="rounded-xl border border-[#DFE4DA] bg-white p-5 data-[invalid=true]:border-[#99463b]">
@@ -474,7 +581,7 @@ export default function FabricCatalogue() {
                     <button type="button" className="min-h-11 w-full whitespace-nowrap px-3 text-left text-sm" disabled={busy || refreshing} onClick={() => void open(item)}>Edit Fabric</button>
                     <button type="button" className="min-h-11 w-full px-3 text-left text-sm" disabled={busy || refreshing} onClick={() => void openPreview(item)}>Preview</button>
                     {item.canPublish && <button type="button" disabled={busy || refreshing} className="min-h-11 w-full px-3 text-left text-sm" onClick={() => void publish(item)}>{item.status === 'published' ? 'Publish changes' : 'Publish fabric'}</button>}
-                    {item.revision > 0 && item.status === 'draft' && <button type="button" disabled={busy || refreshing} className="min-h-11 w-full px-3 text-left text-sm text-[#99463b]" onClick={() => void remove(item)}>Delete draft</button>}
+                    {item.canDelete && <button type="button" disabled={busy || refreshing} className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-sm text-[#99463b]" onClick={() => setDeleteTarget(item)}><Trash2 size={16} aria-hidden="true"/>Delete Fabric</button>}
                   </div>
                 </details>
               </div>
@@ -486,5 +593,6 @@ export default function FabricCatalogue() {
   {saved && <DesignSaveConfirmation item={saved.item} message={saved.message} titleText={saved.title} notice={saved.notice} savedDesigns={false}
     close={() => setSaved(null)} viewCatalogue={() => { setSaved(null); setEditing(false); }}
     followUp={saved.added ? { label: 'Add Another Fabric', disabled: busy || refreshing, action: () => { setSaved(null); void open(); } } : undefined}/>}
-  {preview && <PreviewDialog {...preview} close={() => setPreview(null)}/>}</div>;
+  {preview && <PreviewDialog {...preview} close={() => setPreview(null)}/>}
+  {deleteTarget && <DeleteFabricDialog item={deleteTarget} busy={busy} close={() => setDeleteTarget(null)} confirm={() => void remove(deleteTarget)}/>}</div>;
 }

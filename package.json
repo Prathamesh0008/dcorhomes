@@ -6,6 +6,7 @@
     "check:seo": "node scripts/seo-check.cjs",
     "dev": "next dev",
     "build": "next build",
+    "postbuild": "node scripts/prepare-fabric-library.cjs",
     "start": "next start",
     "lint": "tsc --noEmit",
     "predev": "node scripts/validate-assets.cjs && node scripts/configurator-check.cjs && node scripts/validate-supplier-catalogue.cjs && node scripts/manual-config-check.cjs && node scripts/repository-content-check.cjs",

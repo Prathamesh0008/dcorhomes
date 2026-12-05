@@ -3,10 +3,12 @@
 import { useEffect, useState } from 'react';
 import { fabricCatalogueChanged } from './swatch-query';
 
-export function useLiveFabrics<T>(query: string) {
+export function useLiveFabrics<T>(query?: string) {
   const [live, setLive] = useState<{ query: string; value: T }>();
 
   useEffect(() => {
+    if (query === undefined) return;
+    const activeQuery = query;
     let request: AbortController | undefined;
     let refreshPending = false;
 
@@ -15,10 +17,10 @@ export function useLiveFabrics<T>(query: string) {
       const current = new AbortController();
       request = current;
       try {
-        const response = await fetch('/api/fabrics?live=1&' + query, { cache: 'no-store', signal: current.signal });
+        const response = await fetch('/api/fabrics?live=1&' + activeQuery, { cache: 'no-store', signal: current.signal });
         if (!response.ok) return;
         const value: T = await response.json();
-        if (!current.signal.aborted) setLive({ query, value });
+        if (!current.signal.aborted) setLive({ query: activeQuery, value });
       } catch {
         // Repository content remains available if the live request fails.
       } finally {
@@ -50,5 +52,5 @@ export function useLiveFabrics<T>(query: string) {
     };
   }, [query]);
 
-  return live?.query === query ? live.value : undefined;
+  return live && live.query === query ? live.value : undefined;
 }

@@ -7,6 +7,7 @@ export type FabricListItem = {
   revision: number;
   status: 'draft' | 'published';
   canPublish?: boolean;
+  canDelete?: boolean;
 };
 
 export type DesignListItem = {

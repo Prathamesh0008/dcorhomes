@@ -1,7 +1,7 @@
 import { NextRequest,NextResponse } from 'next/server';
 import { memorySwatchSearch, searchSwatches } from '@/lib/server/swatch-search';
 import { categories, fabricRecords } from '@/lib/server/fabric-records';
-import { liveFabricCategory, publishedFabrics } from '@/lib/server/published-fabrics';
+import { findPublishedFabric, liveFabricCategory, publishedFabrics } from '@/lib/server/published-fabrics';
 import { parseSwatchQuery } from '@/lib/curtains/swatch-query';
 import { failure } from '@/lib/server/http';
 import { readFabricDisplayIds } from '@/lib/server/fabric-display-id';
@@ -15,6 +15,12 @@ export async function GET(request: NextRequest) {
     request.nextUrl.searchParams.forEach((value, key) => (raw[key] ||= []).push(value));
     const query = parseSwatchQuery(raw);
     if (request.nextUrl.searchParams.get('live') !== '1') return NextResponse.json(await searchSwatches(query), { headers });
+    const imageRecord = request.nextUrl.searchParams.get('imageRecord');
+    if (imageRecord !== null) {
+      const fabric = await findPublishedFabric(imageRecord);
+      return NextResponse.json(fabric && typeof fabric.productImageFirst === 'boolean'
+        ? { id: fabric.id, images: fabric.images, colors: fabric.colors, productImageFirst: fabric.productImageFirst } : null, { headers });
+    }
 
     const [repository, live, baseCategories] = await Promise.all([fabricRecords(), publishedFabrics(), categories()]);
     const records = new Map(repository.map(record => [record.id, record]));

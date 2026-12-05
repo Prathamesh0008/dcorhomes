@@ -1,7 +1,7 @@
 import 'server-only';
 import { isDeepStrictEqual } from 'node:util';
 import { allFabricRecords, validateFabricRecord } from './fabric-records';
-import { draftCollection } from './admin-drafts';
+import { draftCollection, notDeleted } from './admin-drafts';
 import { HttpError } from './http';
 import { draftImageName, exportFabricImagePaths, fabricImagePaths, imagePaths } from '@/lib/fabric-images';
 import { categoryId, type FabricCategory } from '@/lib/curtains/categories';
@@ -12,7 +12,7 @@ import { savedFabricImage } from './fabric-draft-images';
 import { fabricWorkbook } from './fabric-import-workbook';
 
 export async function exportableFabrics() {
-  const [published, drafts] = await Promise.all([allFabricRecords(), (await draftCollection()).find({ kind: 'fabric' }, { projection: { id: 1, payload: 1, publicPayload: 1 } }).toArray()]);
+  const [published, drafts] = await Promise.all([allFabricRecords(), (await draftCollection()).find({ kind: 'fabric', ...notDeleted }, { projection: { id: 1, payload: 1, publicPayload: 1 } }).toArray()]);
   const merged = new Map<string, { record: unknown; status: 'published' | 'draft'; stored?: boolean }>(published.map(record => [record.id, { record, status: 'published' }]));
   for (const draft of drafts) merged.set(draft.id, { record: draft.payload, stored: true,
     status: draft.publicPayload?.active !== false && isDeepStrictEqual(draft.payload, draft.publicPayload) ? 'published' : 'draft' });

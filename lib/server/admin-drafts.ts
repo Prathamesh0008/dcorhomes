@@ -38,16 +38,24 @@ export type DraftDocument = {
   _id: string; kind: 'fabric' | 'design'; id: string; name: string; payload: unknown; revision: number; updatedAt: Date; updatedBy: string;
   displayId?: string; published?: boolean; image?: Binary; thumbnail?: Binary; gallery?: string[];
   publicPayload?: FabricRecord;
+  deletedAt?: Date;
+  deletedBy?: string;
 };
 export async function draftCollection() {
   return (await mongoDatabase()).collection<DraftDocument>('admin_content_drafts');
 }
 
 const publishedFabrics = new Map(catalogueRecords.map(record => [record.id, record]));
+export function isRepositoryFabric(id: string) {
+  return publishedFabrics.has(id);
+}
+
+export const notDeleted = { deletedAt: { $exists: false } } as const;
 export function fabricListItem(record: { id: string; name: string; category?: string; description?: string; images?: unknown; colors?: unknown },
   displayId: string, revision: number, published = revision === 0, canPublish = false): FabricListItem {
   const cover = fabricCover(record);
   return { id: record.id, displayId, name: record.name, revision, status: published ? 'published' : 'draft', canPublish,
+    canDelete: revision > 0 && !isRepositoryFabric(record.id),
     record: { category: record.category, description: record.description, images: cover ? [cover] : [] } };
 }
 let listIndex: Promise<string> | undefined;
@@ -56,7 +64,7 @@ export async function draftList(kind: 'fabric' | 'design') {
   const collection = await draftCollection();
   listIndex ??= collection.createIndex({ kind: 1, updatedAt: -1, _id: -1 }).catch(error => { listIndex = undefined; throw error; });
   await listIndex;
-  const ordered = collection.find({ kind }).sort({ updatedAt: -1, _id: -1 });
+  const ordered = collection.find(kind === 'fabric' ? { kind, ...notDeleted } : { kind }).sort({ updatedAt: -1, _id: -1 });
   if (kind === 'design') {
     await ensureCurtainDisplayIds();
     const rows = await ordered.project<{ id: string; displayId: string; published?: boolean; hasThumbnail: boolean; name: string; revision: number; gallery?: string[]; payload?: { sceneId?: string } }>({
@@ -100,7 +108,8 @@ export async function draftList(kind: 'fabric' | 'design') {
 export async function draftRecord(kind: 'fabric' | 'design', id: string) {
   if (kind === 'fabric' && id === '') return { payload: catalogueRecords[0] || {}, revision: 0 };
   if (kind === 'design') await ensureCurtainDisplayIds();
-  const draft = await (await draftCollection()).findOne({ _id: `${kind}:${id}` }, { projection: { _id: 0, payload: 1, name: 1, revision: 1, displayId: 1, published: 1, gallery: 1, publicPayload: 1 } });
+  const draft = await (await draftCollection()).findOne({ _id: `${kind}:${id}` }, { projection: { _id: 0, payload: 1, name: 1, revision: 1, displayId: 1, published: 1, gallery: 1, publicPayload: 1, deletedAt: 1 } });
+  if (draft?.deletedAt) throw new HttpError(404, 'Fabric not found.');
   if (draft && (kind === 'design' || (draft.payload && typeof draft.payload === 'object' && !Array.isArray(draft.payload)))) {
     return { payload: draft.payload, name: draft.name, revision: draft.revision,
       ...(kind === 'design' ? { displayId: draft.displayId, published: draft.published === true, gallery: draft.gallery || [] } : { displayId: await fabricDisplayId(id), live: isDeepStrictEqual(draft.payload, draft.publicPayload) }),
@@ -108,5 +117,5 @@ export async function draftRecord(kind: 'fabric' | 'design', id: string) {
   }
   const published = kind === 'fabric' ? publishedFabrics.get(id) : undefined;
   if (!published) throw new HttpError(404, 'Record not found. Reload records to refresh the list.');
-  return { payload: published, name: published.name, revision: 0, displayId: await fabricDisplayId(id) };
+  return { payload: published, name: published.name, revision: 0, repository: published.active !== false, displayId: await fabricDisplayId(id) };
 }

@@ -12,7 +12,7 @@ const accept = '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp';
 const button = 'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[#DFE4DA] bg-white px-3 text-xs font-medium hover:bg-[#F5F6F2] disabled:opacity-50';
 
 
-export default function FabricImages({ paths, selected, shades, disabled, onSelect, onRemove, onCover, onShade, children, subject = 'Fabric' }: {
+export default function FabricImages({ paths, selected, shades, disabled, onSelect, onRemove, onCover, onShade, onBrowse, library, cover, children, subject = 'Fabric' }: {
   paths: string[];
   selected: Record<string, SelectedFabricImage>;
   shades: ShadeUse[];
@@ -21,6 +21,9 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
   onRemove: (index: number) => void;
   onCover: (index: number) => void;
   onShade?: (value: string, path: string) => void;
+  onBrowse?: (index?: number) => void;
+  library?: ReactNode;
+  cover?: string;
   children?: ReactNode;
   subject?: 'Fabric' | 'Curtain';
 }) {
@@ -67,6 +70,8 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
         <p className="m-0 text-xs text-[#52665A]">JPG, PNG or WEBP. Up to 5 MB per image.</p>
         <button type="button" disabled={disabled} onClick={() => picker.current?.click()} className="mt-1 inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#20372E] px-4 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"><ImagePlus size={16} aria-hidden="true" />Select images</button>
       </div>
+      {onBrowse && <button type="button" disabled={disabled} className={button + ' mt-3'} onClick={() => onBrowse()}>Choose from gallery</button>}
+      {library}
       {error && <p role="alert" className="mt-3 break-words text-sm text-[#99463b]">{error}</p>}
       {paths.length > 0 && (
         <ul className="mt-4 grid list-none gap-3 p-0 sm:grid-cols-2 2xl:grid-cols-3">
@@ -75,17 +80,19 @@ export default function FabricImages({ paths, selected, shades, disabled, onSele
             const src = upload?.preview ?? fabricPreviewImage(path);
             const name = upload?.file.name ?? (stored ? `Uploaded image ${index + 1}` : path.split('/').pop() || `Image ${index + 1}`);
             const uses = shades.filter(shade => shade.path === path).map(shade => shade.label);
+            const primary = onBrowse ? path === cover : index === 0;
             return (
               <li key={`${path}:${index}`} className="min-w-0 overflow-hidden rounded-lg border border-[#DFE4DA]">
                 <div className="relative aspect-[4/3] bg-[#F5F6F2]">
                   {src && <img src={src} alt="" className="h-full w-full object-cover" />}
-                  {index === 0 && <span className="absolute left-2 top-2 rounded-md bg-[#20372E] px-2 py-1 text-xs font-medium text-white">Cover</span>}
+                  {primary && <span className="absolute left-2 top-2 rounded-md bg-[#20372E] px-2 py-1 text-xs font-medium text-white">Cover</span>}
                 </div>
                 <div className="space-y-2 p-3">
                   <p className="m-0 break-words text-xs font-medium">{name}</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {index > 0 && <button type="button" disabled={disabled} className={button} onClick={() => onCover(index)}>Set as cover</button>}
+                    {!primary && <button type="button" disabled={disabled} className={button} onClick={() => onCover(index)}>Set as cover</button>}
                     <button type="button" disabled={disabled} className={button} onClick={() => { replaceIndex.current = index; replacement.current?.click(); }}>Replace</button>
+                    {onBrowse && <button type="button" disabled={disabled} className={button} onClick={() => onBrowse(index)}>Replace from gallery</button>}
                     <button type="button" disabled={disabled} className={button} onClick={() => onRemove(index)}>Remove</button>
                     {stored && !upload && <a className={button} href={src + '?download=1'} download={stored}><Download size={14} aria-hidden="true" />Download</a>}
                   </div>

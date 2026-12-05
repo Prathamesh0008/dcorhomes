@@ -4,12 +4,12 @@ import { unstable_noStore as noStore } from 'next/cache';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { categoryId, type FabricCategory } from '@/lib/curtains/categories';
 import { draftImageName, draftImagePath, fabricImagePaths, mapFabricImagePaths, publicFabricImagePath } from '@/lib/fabric-images';
-import { draftCollection } from './admin-drafts';
+import { draftCollection, notDeleted } from './admin-drafts';
 import { savedFabricImage } from './fabric-draft-images';
 import { HttpError } from './http';
 import { mongoConfigured } from './mongodb';
 
-const published = { kind: 'fabric', 'publicPayload.name': { $exists: true } } as const;
+const published = { kind: 'fabric', 'publicPayload.name': { $exists: true }, ...notDeleted } as const;
 const active = { ...published, 'publicPayload.active': { $ne: false } } as const;
 const projection = { publicPayload: 1 } as const;
 
