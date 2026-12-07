@@ -81,7 +81,6 @@ function ContactContent() {
             if (!response.ok)
                 throw new Error(json.error || "Could not submit your request.");
             const receipt = enquiryReceipt(json);
-            submission.current = null;
             setStatus("success");
             setMessage(receipt);
             setForm({

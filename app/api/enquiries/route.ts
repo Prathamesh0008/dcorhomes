@@ -9,11 +9,11 @@ import { failure, HttpError, jsonInput, privateHeaders } from "@/lib/server/http
 import { throttlePublic } from '@/lib/server/public-rate-limit';
 import { validateDesign, type VisualizerDesign } from '@/lib/manual-visualizer/model';
 import { designEnquiryDetails } from '@/lib/manual-visualizer/enquiry';
-import { enquiryRequestKey, storeEnquiry, notifyEnquiry } from '@/lib/server/enquiry-store';
+import { enquiryRequestKey, storeEnquiry, notifyEnquiry, notifyCustomerConfirmation } from '@/lib/server/enquiry-store';
 import type { EnquiryData } from '@/lib/enquiries';
 import { logDatabaseFailure } from '@/lib/server/database-diagnostics';
 export const runtime = "nodejs";
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_PATTERN = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/;
 export async function POST(request: NextRequest) {
     try {
         const input = await jsonInput(request, 12000);
@@ -113,6 +113,11 @@ export async function POST(request: NextRequest) {
         if (!saved.duplicate) {
             try { record = await notifyEnquiry(record.id); }
             catch (error) { logDatabaseFailure('enquiry_notification', error); }
+        }
+        const confirmationState = record.customerConfirmation?.state;
+        if (confirmationState === 'pending' || confirmationState === 'unknown' || confirmationState === 'sending') {
+            try { await notifyCustomerConfirmation(record); }
+            catch (error) { logDatabaseFailure('customer_confirmation_email', error); }
         }
         const notified = record.notification.state === 'accepted';
         return NextResponse.json({ ok: true, id: record.id, reference: record.reference, accepted: true, stored: true,

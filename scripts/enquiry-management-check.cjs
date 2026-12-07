@@ -5,17 +5,18 @@ const {Webhook}=require('standardwebhooks');
 require('./auth-loader.cjs');
 const root=path.resolve('.test-data/enquiry-management');fs.mkdirSync(root,{recursive:true});
 const modeFile=path.join(root,'provider-mode.json'),logFile=path.join(root,'provider-log.jsonl');fs.writeFileSync(logFile,'');
-const mode=value=>fs.writeFileSync(modeFile,JSON.stringify({mode:value}));mode('invalid-key');
+const mode=(value,confirmationMode)=>fs.writeFileSync(modeFile,JSON.stringify({mode:value,confirmationMode}));mode('invalid-key');
 const base='http://localhost:3365';let repl,client,server,stage='setup',logs='',sequence=0;
 const webhookSecret='whsec_'+crypto.randomBytes(32).toString('base64');
 const api=(route,method='GET',body,cookie,extra={})=>fetch(base+route,{method,redirect:'manual',headers:{origin:base,'x-forwarded-for':'fixture-'+(++sequence),...(body?{'content-type':'application/json'}:{}),...(cookie?{cookie}:{}),...extra},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(25000)});
 const fixture={name:'Persistent Fixture',email:'fixture@example.invalid',phone:'+91 98765 43210',message:'Two windows with linen curtains',city:'Fixture city',measurements:'220 cm by 240 cm',method:'Email',consent:true,enquiryType:'General Enquiry'};
 const submit=(payload=fixture,key=crypto.randomUUID(),extra={})=>api('/api/enquiries','POST',payload,undefined,{'idempotency-key':key,...extra});
-const providerLog=()=>fs.readFileSync(logFile,'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+const readProviderLog=()=>fs.readFileSync(logFile,'utf8').trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+const providerLog=()=>readProviderLog().filter(entry=>!entry.confirmation);
 async function stopServer(){if(server&&server.exitCode===null){const done=new Promise(resolve=>server.once('exit',resolve));server.kill('SIGINT');await done;}server=undefined;}
 (async()=>{
  repl=await MongoMemoryReplSet.create({binary:{version:'7.0.24',downloadDir:path.resolve('.test-data/mongodb-binaries')},replSet:{count:1}});
- Object.assign(process.env,{MONGODB_URI:repl.getUri(),MONGODB_DB:'enquiry_management_check',SITE_URL:base,BETTER_AUTH_SECRET:crypto.randomBytes(32).toString('hex'),ALLOW_LOCAL_HTTP:'true',NODE_ENV:'test',TRUST_PROXY:'true',RESEND_API_KEY:'re_fixture_not_a_credential',RESEND_FROM_EMAIL:'Fixture <fixture@example.invalid>',RESEND_WEBHOOK_SECRET:webhookSecret});
+ Object.assign(process.env,{MONGODB_URI:repl.getUri(),MONGODB_DB:'enquiry_management_check',SITE_URL:base,BETTER_AUTH_URL:base,BETTER_AUTH_SECRET:crypto.randomBytes(32).toString('hex'),ALLOW_LOCAL_HTTP:'true',NODE_ENV:'test',TRUST_PROXY:'true',RESEND_API_KEY:'re_fixture_not_a_credential',RESEND_FROM_EMAIL:'Fixture <fixture@example.invalid>',RESEND_WEBHOOK_SECRET:webhookSecret});
  const {mongoDatabase,mongoClient}=require('../lib/server/mongodb.ts');client=await mongoClient();const db=await mongoDatabase();
  const {provisionMember}=require('../lib/server/members.ts');const password=crypto.randomBytes(24).toString('base64url');
  const admin=await provisionMember(null,{userId:'enquiry-owner',fullName:'Enquiry Owner',email:'owner@example.invalid'},password);
@@ -39,6 +40,7 @@ async function stopServer(){if(server&&server.exitCode===null){const done=new Pr
  const calls=providerLog().length;response=await submit(fixture,requestKey);assert.equal(response.status,200);assert.equal((await response.json()).reference,receipt.reference);assert.equal(providerLog().length,calls);
  assert.equal((await submit({...fixture,message:'Changed details'},requestKey)).status,409);
  const repeatedKey=crypto.randomUUID();const concurrent=await Promise.all([submit(fixture,repeatedKey),submit(fixture,repeatedKey)]);assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,201]);assert.equal(await db.collection('enquiries').countDocuments({requestKey:repeatedKey}),1);
+ stage='fixture administrator login';
  const login=await api('/api/auth/sign-in/username','POST',{username:'enquiry-owner',password});assert.equal(login.status,200);const cookie=login.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
  const detail=async id=>(await(await api('/api/admin/enquiries?id='+id,'GET',undefined,cookie)).json());
  stage='search, filters, status and audit';
@@ -82,6 +84,73 @@ async function stopServer(){if(server&&server.exitCode===null){const done=new Pr
  assert.equal((await sendEvent({...event,type:'email.sent',created_at:new Date(Date.now()-60000).toISOString()})).status,200);assert.equal((await detail(receipt.id)).notification.deliveryStatus,'delivered');
  assert.equal((await(await api('/api/admin/enquiries?emailStatus=delivered','GET',undefined,cookie)).json()).total,1);
  mode('accept');assert.equal((await retry()).status,200);assert.equal(providerLog().filter(e=>e.event==='accepted').length,2); // receipt + lost-response fixture only
+ stage='customer submission confirmation';
+ const confirmations=()=>readProviderLog().filter(e=>e.confirmation);
+ const retryConfirmation=(id,session=cookie)=>api('/api/admin/enquiries','POST',{id,action:'retry-confirmation-email'},session);
+ const fabric={catalogueFabricId:records[0].id,variantId:records[0].colors[0].id};
+ let confirmationReceipt,confirmationSend;
+ for(const [type,fields] of [
+   ['General Enquiry',{enquiryType:'General Enquiry'}],
+   ['Measurement Assistance',{enquiryType:'Measurement Assistance'}],
+   ['Request a Quotation',{...fabric,requestPurpose:'quote',enquiryType:'Request a Quotation'}],
+   ['Request a Swatch',{...fabric,requestPurpose:'swatch',enquiryType:'Curtain Fabric Enquiry'}],
+ ]){
+  const payload={...fixture,...fields,name:'<Confirmation Customer>',email:'customer@example.invalid'},key=crypto.randomUUID();
+  const before=confirmations().length;
+  const submissions=await Promise.all([submit(payload,key),submit(payload,key)]);
+  assert.deepEqual(submissions.map(r=>r.status).sort(),[200,201]);
+  confirmationReceipt=await submissions.find(r=>r.status===201).json();
+  assert.equal(confirmationReceipt.notified,true);
+  assert.equal((await submissions.find(r=>r.status===200).json()).reference,confirmationReceipt.reference);
+  assert.equal(await db.collection('enquiries').countDocuments({requestKey:key}),1);
+  confirmationSend=confirmations().at(-1);
+  assert.equal(confirmations().length,before+1);
+  assert.deepEqual(confirmationSend.body.to,[payload.email]);
+  assert.equal(confirmationSend.body.from,'DCOR HOME <fixture@example.invalid>');
+  assert.equal(confirmationSend.body.reply_to,'sales@dcorhome.com');
+  assert.match(confirmationSend.body.html,/Dear &lt;Confirmation Customer&gt;,/);
+  assert.match(confirmationSend.body.html,/branding\/cream\.png/);
+  assert.ok(confirmationSend.body.text.includes('Thank you for contacting Dcorhome'));
+  assert.ok(confirmationSend.body.text.includes('Enquiry type: '+type));
+  assert.ok(confirmationSend.body.text.includes('Enquiry reference: '+confirmationReceipt.reference));
+  assert.equal((await retryConfirmation(confirmationReceipt.id,null)).status,401);
+  assert.equal((await retryConfirmation(confirmationReceipt.id)).status,200);
+  assert.equal((await submit(payload,key)).status,200);
+  assert.equal(confirmations().length,before+1);
+ }
+ const confirmationEvent={type:'email.delivered',created_at:new Date().toISOString(),data:{email_id:confirmationSend.id}};
+ assert.equal((await sendEvent(confirmationEvent)).status,200);
+ assert.equal((await detail(confirmationReceipt.id)).customerConfirmationEmail.state,'delivered');
+ assert.equal((await detail(confirmationReceipt.id)).notification.deliveryStatus,undefined);
+ const beforePhone=confirmations().length;
+ const phoneReceipt=await(await submit({...fixture,email:''})).json();
+ assert.equal(phoneReceipt.notified,true);
+ assert.equal((await detail(phoneReceipt.id)).customerConfirmationEmail.state,'no-email');
+ assert.equal(confirmations().length,beforePhone);
+ mode('reject','accept');
+ const adminFailed=await(await submit(fixture)).json();
+ assert.equal(adminFailed.notified,false);
+ assert.equal((await detail(adminFailed.id)).customerConfirmationEmail.state,'accepted');
+ mode('accept','reject');
+ const customerFailed=await(await submit(fixture)).json();
+ assert.equal(customerFailed.notified,true);
+ const failedConfirmation=await detail(customerFailed.id);
+ assert.equal(failedConfirmation.customerConfirmationEmail.state,'failed');
+ assert.match(failedConfirmation.customerConfirmationEmail.reason,/unverified/);
+ mode('accept');
+ assert.equal((await(await retryConfirmation(customerFailed.id)).json()).customerConfirmationEmail.state,'accepted');
+ mode('accept','lost-response');
+ const uncertainKey=crypto.randomUUID();
+ const uncertainReceipt=await(await submit(fixture,uncertainKey)).json();
+ const uncertainRecord=await db.collection('enquiries').findOne({_id:new ObjectId(uncertainReceipt.id)});
+ assert.equal(uncertainRecord.customerConfirmation.state,'unknown');
+ mode('accept');
+ assert.equal((await submit(fixture,uncertainKey)).status,200);
+ assert.equal((await detail(uncertainReceipt.id)).customerConfirmationEmail.state,'accepted');
+ const replay=confirmations().filter(e=>e.key===uncertainRecord.customerConfirmation.key);
+ assert.deepEqual(replay.map(e=>e.event),['accepted','deduplicated']);
+ assert.equal(await db.collection('enquiries').countDocuments({requestKey:uncertainKey}),1);
+ console.log('PASS: Submission receipts for all enquiry types, phone-only skip, independent failures, signed delivery and safe concurrent and lost-response retries.');
  stage='customer acceptance email';
  const customerCalls=()=>providerLog().filter(entry=>entry.customer);
  const adminCalls=()=>providerLog().filter(entry=>!entry.customer);
@@ -213,8 +282,8 @@ async function stopServer(){if(server&&server.exitCode===null){const done=new Pr
   stage='browser workflow';mode('invalid-key');
   const browser=spawn(process.execPath,['scripts/enquiry-management-browser.cjs'],{windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,DCORHOME_TEST_BASE_URL:base,DCORHOME_FIXTURE_USER:'enquiry-owner',DCORHOME_FIXTURE_PASSWORD:password}});let output='';browser.stdout.on('data',b=>output+=b);browser.stderr.on('data',b=>output+=b);assert.equal(await new Promise(resolve=>browser.once('exit',resolve)),0,output);process.stdout.write(output);
  }
- stage='database outage';const beforeOutage=providerLog().length;await repl.stop();repl=undefined;
- response=await submit({...fixture,name:'Database unavailable fixture'});assert.equal(response.status,503);assert.ok((await response.json()).error.includes('could not be saved'));assert.equal(providerLog().length,beforeOutage);
+ stage='database outage';const beforeOutage=readProviderLog().length;await repl.stop();repl=undefined;
+ response=await submit({...fixture,name:'Database unavailable fixture'});assert.equal(response.status,503);assert.ok((await response.json()).error.includes('could not be saved'));assert.equal(readProviderLog().length,beforeOutage);
  for(const route of ['/','/collections','/contact'])assert.equal((await api(route)).status,200,route);
  assert.ok(!logs.includes(password));assert.ok(!logs.includes(process.env.RESEND_API_KEY));
  console.log('PASS: enquiry submissions and admin notifications, acceptance trigger, duplicate and concurrent saves, private-note exclusion, phone-only and historical enquiries, configuration failure, retries, signed delivery reconciliation, authorization, and database outages. No email sent.');

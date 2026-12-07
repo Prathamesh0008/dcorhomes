@@ -80,7 +80,7 @@ export default async function HomeBelowHero() {
 {/* Exclusive Curtain Deals Banner */}
 <section
   aria-labelledby="home-client-experiences"
-  className="w-full bg-[#F5F2EB] py-6 md:py-9"
+  className="w-full bg-[#E5ECE2] py-6 md:py-9"
 >
   <Container>
     <h2
@@ -96,7 +96,7 @@ export default async function HomeBelowHero() {
   </Container>
 </section>
       {/* About Us Section */}
-      <Container as="section" className="py-8 md:py-10">
+      <Container as="section" className="pt-8 md:pt-10">
         <div className="grid items-center gap-8 md:grid-cols-2 md:gap-10">
           <img
             src="/images/8.png"
@@ -139,9 +139,8 @@ export default async function HomeBelowHero() {
         
 
 
-        <HomeMissionVision />
-
 </Container>
+      <HomeMissionVision />
 
 
 
@@ -222,7 +221,7 @@ export default async function HomeBelowHero() {
       </Container>
 
       {/* FAQ Section */}
-      <section className="bg-[#f7f6f2] py-8 md:py-10">
+      <section className="bg-[#E8DFD2] py-8 md:py-10">
         <Container>
           <h2 className="mb-9 text-center text-3xl font-semibold text-[#34563e]">
             Good questions.

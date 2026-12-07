@@ -61,7 +61,7 @@ export default function EnquiryManagement() {
     catch (error) { setMessage(error instanceof Error ? error.message : 'Unable to open enquiry.'); }
     finally { if (current === generation.current) setBusy(false); }
   }
-  async function save(retry?: 'retry-email' | 'retry-customer-email') {
+  async function save(retry?: 'retry-email' | 'retry-customer-email' | 'retry-confirmation-email') {
     if (!detail || actionLock.current) return;
     actionLock.current = true; setBusy(true); setMessage('');
     try {
@@ -70,6 +70,7 @@ export default function EnquiryManagement() {
       setDetail(next);
       const customerState = next.customerAcceptanceEmail.state;
       if (retry === 'retry-email') setMessage(`Email notification: ${label(next.notification.deliveryStatus || next.notification.state)}. The enquiry remains saved.`);
+      else if (retry === 'retry-confirmation-email' && next.customerConfirmationEmail) setMessage(`Customer confirmation email: ${customerEmailLabels[next.customerConfirmationEmail.state]}.`);
       else if (retry === 'retry-customer-email' || customerState !== detail.customerAcceptanceEmail.state) setMessage(`Enquiry saved. Customer acceptance email: ${customerEmailLabels[customerState]}.`);
       else setMessage('Enquiry updated. Administrator action recorded.');
       adminData.invalidate('/api/admin/enquiries?');
@@ -86,7 +87,7 @@ export default function EnquiryManagement() {
   }
   function search(event: FormEvent<HTMLFormElement>) { event.preventDefault(); applyFilters(); }
   const closeDrawer = () => { if (actionLock.current) return; ++generation.current; setDetail(null); };
-  const data = detail?.data, customerEmail = detail?.customerAcceptanceEmail;
+  const data = detail?.data, customerEmail = detail?.customerAcceptanceEmail, confirmationEmail = detail?.customerConfirmationEmail;
   const summary = [['Total Enquiries', stats?.total, Inbox], ['Pending', stats?.pending, Clock3], ['Accepted', stats?.accepted, BadgeCheck], ['Completed', stats?.completed, CircleCheck]] as const;
   const avatar = (name: string) => name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
   const statusBadge = (value: string) => <span className="inline-flex rounded-md bg-[#E8F0E3] px-2.5 py-1 text-xs font-medium text-[#355C3E]">{value}</span>;
@@ -104,6 +105,13 @@ export default function EnquiryManagement() {
       {data.designDetails && <div className="space-y-4 border-t border-[#DFE4DA] pt-5"><h3 className="text-lg">Selected curtain design</h3><Fields rows={data.designDetails.rows.map(row => [row.label,row.value])}/><p className="text-xs leading-6 text-muted">{data.designDetails.disclaimer}</p></div>}
       {data.selectedFabric && <div className="space-y-4 border-t border-[#DFE4DA] pt-5"><h3 className="text-lg">Selected fabric</h3><Fields rows={['name','collection','color','fabricSku','variantSku','shadeCode','quantityMetres'].map(key => [label(key.replace(/([A-Z])/g,' $1')), data.selectedFabric?.[key] == null ? undefined : String(data.selectedFabric[key])])}/></div>}
       <div className="space-y-3 border-y border-[#DFE4DA] py-5"><h3 className="text-lg">Email notification</h3><p className="text-sm">{label(detail.notification.deliveryStatus || detail.notification.state)} · {detail.notification.attempts} attempts</p>{detail.notification.failure && <p className="text-xs text-muted">Last issue: {label(detail.notification.failure.replaceAll('_',' '))}</p>}<p className="text-xs leading-6 text-muted">Provider acceptance is separate from inbox delivery. Delivery events are shown when signed Resend webhooks are configured. Uncertain sends are retried with the same provider key; older uncertain sends require checking Resend first.</p>{detail.emailRetryAllowed && <button type="button" disabled={busy} className={button} onClick={() => void save('retry-email')}>Retry email notification</button>}</div>
+      {confirmationEmail && <section aria-label="Customer confirmation email" className="space-y-3 border-b border-[#DFE4DA] pb-5">
+        <h3 className="text-lg">Customer confirmation email</h3>
+        <p className="text-sm">{customerEmailLabels[confirmationEmail.state]}</p>
+        {confirmationEmail.lastAttemptAt && <p className="text-xs text-muted">Last attempt: {date(confirmationEmail.lastAttemptAt)}</p>}
+        {confirmationEmail.reason && <p className="text-xs leading-6 text-muted">{confirmationEmail.reason}</p>}
+        {confirmationEmail.retryAllowed && <button type="button" disabled={busy} className={button} onClick={() => void save('retry-confirmation-email')}>Retry confirmation email</button>}
+      </section>}
       {customerEmail && <section aria-label="Customer Acceptance Email" className="space-y-3 border-b border-[#DFE4DA] pb-5">
         <h3 className="text-lg">Customer Acceptance Email</h3>
         <p className="text-sm">{customerEmailLabels[customerEmail.state]}</p>

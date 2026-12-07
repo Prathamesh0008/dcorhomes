@@ -6,7 +6,7 @@ export default function HomeClientExperiences() {
   return (
     <section
       aria-labelledby="home-client-experiences"
-      className="w-full bg-[#F5F2EB] py-6 md:py-9"
+      className="w-full bg-[#E5ECE2] py-6 md:py-9"
     >
       <Container>
 

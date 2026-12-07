@@ -34,7 +34,6 @@ export default function HomeContactForm() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Could not submit your enquiry.');
       setStatus(enquiryReceipt(result));
-      attempt.current = null;
       form.reset();
     } catch (error) {
       setStatus(error instanceof Error ? error.message : 'Could not submit your enquiry.');

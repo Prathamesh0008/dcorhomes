@@ -5,7 +5,7 @@ import { mongoDatabase } from './mongodb';
 import { HttpError } from './http';
 import { buildEnquiryEmail } from './enquiry-email-template';
 import { enquiryEmailConfiguration, resendFailure, sendEnquiryEmail } from './enquiry-email-configuration';
-import { canQueueUntrackedCustomerEmail, customerEmailDetails, initialCustomerEmail, sendCustomerAcceptance, recordCustomerDelivery, type CustomerNotification } from './enquiry-acceptance';
+import { canQueueUntrackedCustomerEmail, confirmation, customerEmailDetails, initialCustomerEmail, sendCustomerAcceptance, sendCustomerEmail, recordCustomerDelivery, type CustomerNotification } from './enquiry-acceptance';
 import { logDatabaseFailure } from './database-diagnostics';
 import { enquiryStatuses, type EnquiryStatus, type EnquiryData, type EmailState, type DeliveryState, type EnquirySummary, type EnquiryDetail } from '@/lib/enquiries';
 
@@ -18,6 +18,7 @@ export type EnquiryRecord = {
     leaseToken?: string; leaseUntil?: Date; key?: string; body?: string; startedAt?: Date;
     deliveryStatus?: DeliveryState; deliveryAt?: Date; deliveryEvent?: string };
   customerAcceptance?: CustomerNotification;
+  customerConfirmation?: CustomerNotification;
 };
 let indexes: Promise<void> | undefined;
 export async function enquiriesCollection() {
@@ -32,6 +33,8 @@ export async function enquiriesCollection() {
       { key: { kind: 1, 'notification.providerId': 1 }, name: 'customer_enquiry_email' },
       { key: { 'customerAcceptance.providerId': 1 }, name: 'customer_acceptance_provider', sparse: true },
       { key: { 'customerAcceptance.key': 1 }, name: 'customer_acceptance_attempt', sparse: true },
+      { key: { 'customerConfirmation.providerId': 1 }, name: 'customer_confirmation_provider', sparse: true },
+      { key: { 'customerConfirmation.key': 1 }, name: 'customer_confirmation_attempt', sparse: true },
     ]);
   })().catch(error => { indexes = undefined; throw error; });
   await indexes;
@@ -57,7 +60,8 @@ export async function storeEnquiry(requestKey: string, data: EnquiryData) {
   const document: EnquiryRecord = { _id, kind, id: _id.toHexString(), requestKey, fingerprint,
     reference: `DCOR-${now.toISOString().slice(0,10).replaceAll('-','')}-${_id.toHexString().toUpperCase()}`,
     data, status: 'pending', createdAt: now, updatedAt: now, revision: 1, note: '',
-    notification: { state: 'pending', attempts: 0, updatedAt: now }, history: [{ action: 'submitted', actor: 'customer', at: now }] };
+    notification: { state: 'pending', attempts: 0, updatedAt: now }, customerConfirmation: initialCustomerEmail(data.email),
+    history: [{ action: 'submitted', actor: 'customer', at: now }] };
   try { await collection.insertOne(document, { writeConcern: { w: 'majority' } }); return { record: document, duplicate: false }; }
   catch (error) {
     if ((error as { code?: number }).code !== 11000) throw error;
@@ -91,7 +95,8 @@ export function canRetryEmail(record: EnquiryRecord) {
 }
 export function enquiryDetail(record: EnquiryRecord): EnquiryDetail {
   return { ...enquirySummary(record), data: record.data, note: record.note, history: record.history.map(entry => ({ ...entry, at: entry.at.toISOString() })),
-    emailRetryAllowed: canRetryEmail(record), customerAcceptanceEmail: customerEmailDetails(record) };
+    emailRetryAllowed: canRetryEmail(record), customerAcceptanceEmail: customerEmailDetails(record),
+    ...(record.customerConfirmation ? { customerConfirmationEmail: customerEmailDetails(record, new Date(), confirmation) } : {}) };
 }
 export async function listEnquiries(params: URLSearchParams) {
   const query: Filter<EnquiryRecord> = { kind };
@@ -178,6 +183,10 @@ export async function retryCustomerAcceptance(id: string, actor: string) {
   return sendCustomerAcceptance(collection, queued || await findEnquiry(id), actor);
 }
 
+export async function notifyCustomerConfirmation(record: EnquiryRecord, actor = 'system') {
+  return sendCustomerEmail(await enquiriesCollection(), record, actor, confirmation);
+}
+
 // The notification is an outbox entry on the saved enquiry. Lease ownership prevents concurrent sends.
 export async function notifyEnquiry(id: string, actor = 'system') {
   const collection = await enquiriesCollection(), record = await findEnquiry(id), n = record.notification, now = new Date();
@@ -223,6 +232,7 @@ export async function recordDelivery(event: { type: string; created_at: string; 
   const at = new Date(event.created_at); if (!Number.isFinite(at.getTime()) || typeof event.data.email_id !== 'string' || !event.data.email_id || event.data.email_id.length > 100) throw new HttpError(400, 'Invalid email event.');
   const collection = await enquiriesCollection();
   await recordCustomerDelivery(collection, event.data, deliveryStatus, at, eventId);
+  await recordCustomerDelivery(collection, event.data, deliveryStatus, at, eventId, confirmation);
   const tag = event.data.tags?.enquiry_id, key = event.data.tags?.enquiry_key;
   const rank: DeliveryState[] = ['sent','delayed','failed','delivered','bounced','complained','suppressed'];
   const query: Filter<EnquiryRecord> = { kind, $or: [{ 'notification.providerId': event.data.email_id }, ...(tag && /^[a-f0-9]{24}$/i.test(tag) && key ? [{ _id: new ObjectId(tag), 'notification.key': key }] : [])],

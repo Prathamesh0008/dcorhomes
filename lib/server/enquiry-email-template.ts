@@ -1,5 +1,6 @@
 ﻿/** Readable, escaped enquiry notifications; configuration objects never enter email markup. */
 import { siteUrl } from '@/lib/seo';
+import { business } from '@/lib/business';
 import type { DesignEnquiryDetails } from '@/lib/manual-visualizer/enquiry';
 export type EnquiryEmailData = {
   name: string; email: string; phone: string; enquiryType: string; requestPurpose: string;
@@ -61,6 +62,29 @@ ${section('ACTION', (emailLink ? action(emailLink, 'Reply to Customer', true) : 
 }
 
 export const acceptanceEmailSubject = 'Your Enquiry Has Been Accepted | DCOR HOME';
+
+export function buildConfirmationEmail(reference: string, enquiry: EnquiryEmailData) {
+  const subject = 'We received your enquiry | DCOR HOME';
+  const type = enquiry.requestPurpose === 'swatch' ? 'Request a Swatch'
+    : enquiry.requestPurpose === 'quote' ? 'Request a Quotation' : enquiry.enquiryType || 'General Enquiry';
+  const rows = [{ label: 'Enquiry type', value: type }, { label: 'Enquiry reference', value: reference }];
+  const greeting = `Dear ${enquiry.name},`;
+  const introduction = 'Thank you for contacting Dcorhome. We have received your enquiry and our team will be in touch to help.';
+  const followUp = 'Please include your enquiry reference if you contact us about this request.';
+  const text = [greeting, '', introduction, '', rowsText(rows), '', followUp, '', 'Team DCOR HOME', business.email, business.officeAddress].join('\n');
+  const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${subject}</title></head>
+<body style="margin:0;background:#f3f2eb;color:#26392e;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#fffdf9;border:1px solid #e1e3d9;">
+<tr><td style="padding:24px;background:#26392e;color:#fffdf9;font:600 22px Arial,sans-serif;"><img src="${escapeHtml(`${siteUrl}/branding/cream.png`)}" alt="" width="36" height="36" style="vertical-align:middle;margin-right:12px;"/>DCOR HOME</td></tr>
+<tr><td style="padding:24px;font:15px/1.65 Arial,sans-serif;">
+<h1 style="margin:0 0 18px;font:normal 28px/1.2 Georgia,serif;">We received your enquiry</h1>
+<p style="margin:0 0 12px;">${escapeHtml(greeting)}</p><p style="margin:0 0 16px;">${introduction}</p>
+${rowsHtml(rows)}<p style="margin:20px 0 0;">${followUp}</p></td></tr>
+<tr><td style="padding:20px 24px;background:#ebeee6;font:13px/1.6 Arial,sans-serif;"><strong>Team DCOR HOME</strong><br/>
+<a style="color:#26392e;" href="mailto:${business.email}">${business.email}</a><br/>${escapeHtml(business.officeAddress)}</td></tr>
+</table></td></tr></table></body></html>`;
+  return { subject, html, text };
+}
 
 export function buildAcceptanceEmail(reference: string, enquiry: EnquiryEmailData) {
   const design = (label: string) => enquiry.designDetails?.rows.find(row => row.label === label)?.value;

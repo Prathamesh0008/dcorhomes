@@ -35,16 +35,25 @@ async function fill(selector,value){await evaluate(`(()=>{const el=document.quer
  const reference=receipt.match(/DCOR-\d{8}-[A-F0-9]{24}/)?.[0];assert.ok(reference);assert.equal(await evaluate("document.querySelector('input[placeholder=\"Your full name\"]').value"),'');
  stage='administrator login';await go('/admin/login');await fill('input[name="userId"]',process.env.DCORHOME_FIXTURE_USER);await fill('input[name="password"]',process.env.DCORHOME_FIXTURE_PASSWORD);await click('form button[type="submit"],form button:not([type])');await until("location.pathname==='/admin'");
  stage='dashboard search and details';await go('/admin/enquiries');await until("!!document.querySelector('input[name=search]')");await fill('input[name="search"]',reference);await evaluate("document.querySelector('form').requestSubmit()");
- await until("document.querySelector('[aria-label=\"Enquiry list\"]').textContent.includes("+JSON.stringify(reference)+")");
- await evaluate("[...document.querySelectorAll('[aria-label=\"Enquiry list\"] button')].find(button=>button.textContent.includes("+JSON.stringify(reference)+")).click()");
+ const row="[...document.querySelectorAll('[aria-label=\"Customer enquiries\"] tbody tr')].find(row=>row.textContent.includes("+JSON.stringify(reference)+"))";
+ await until("Boolean("+row+")");
+ await evaluate("("+row+").querySelector('button').click()");
  await until("!!document.querySelector('[aria-label=\"Enquiry details\"]')");assert.ok((await evaluate("document.querySelector('[aria-label=\"Enquiry details\"]').textContent")).includes('Preserve these curtain requirements'));
  for(const status of ['accepted','contacted','completed','rejected','pending']){
-  stage='status '+status;await evaluate("(()=>{const el=document.querySelector('[aria-label=\"Enquiry details\"] form select');el.value="+JSON.stringify(status)+";el.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  stage='status '+status;await until("!!document.querySelector('[aria-label=\"Enquiry details\"] form fieldset:not([disabled])')");
+  await evaluate("(()=>{const el=document.querySelector('[aria-label=\"Enquiry details\"] form select');el.value="+JSON.stringify(status)+";el.dispatchEvent(new Event('change',{bubbles:true}));})()");
   const note='Browser audit '+status;await fill('[aria-label="Enquiry details"] textarea',note);await evaluate("document.querySelector('[aria-label=\"Enquiry details\"] form').requestSubmit()");
   await until("document.querySelector('[aria-label=\"Enquiry activity\"]').textContent.includes("+JSON.stringify(note)+")");
  }
- stage='email retry history';const before=await evaluate("document.querySelectorAll('[aria-label=\"Enquiry activity\"] li').length");await evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Retry email notification').click()");await until("document.querySelectorAll('[aria-label=\"Enquiry activity\"] li').length>"+before);
- stage='filter and mobile layout';await evaluate("(()=>{const el=document.querySelector('select[name=status]');el.value='completed';el.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('form').requestSubmit();})()");await until("document.querySelector('[aria-label=\"Enquiry list\"]').textContent.includes('No enquiries match')");
+ stage='email retry history';await until("!!document.querySelector('[aria-label=\"Enquiry details\"] form fieldset:not([disabled])')");
+ const before=await evaluate("document.querySelectorAll('[aria-label=\"Enquiry activity\"] li').length");await evaluate("[...document.querySelectorAll('button')].find(button=>button.textContent==='Retry email notification').click()");await until("document.querySelectorAll('[aria-label=\"Enquiry activity\"] li').length>"+before);
+ stage='confirmation retry history';const beforeConfirmation=await evaluate("document.querySelectorAll('[aria-label=\"Enquiry activity\"] li').length");
+ await until("!!document.querySelector('[aria-label=\"Customer confirmation email\"] button:not([disabled])')");
+ await click('[aria-label="Customer confirmation email"] button');await until("document.querySelectorAll('[aria-label=\"Enquiry activity\"] li').length>"+beforeConfirmation);
+ stage='filter and mobile layout';await until("!!document.querySelector('[aria-label=\"Enquiry details\"] form fieldset:not([disabled])')");
+ await click('button[aria-label="Close enquiry details"]');
+ await evaluate("[...document.querySelectorAll('[aria-label=\"Enquiry status filters\"] button')].find(button=>button.textContent==='Completed').click()");
+ await until("document.querySelector('[aria-label=\"Customer enquiries\"]').textContent.includes('No matching enquiries found')");
  await call('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:true});assert.equal(await evaluate('document.documentElement.scrollWidth>innerWidth'),false);
  assert.deepEqual(errors,[]);console.log('PASS: anonymous form saves despite email failure and shows a reference; real admin login, persisted search/detail, all five statuses, private notes/audit, email retry history, filters and mobile layout.');
 })().catch(error=>{console.error('FAIL: '+stage+': '+error.message);process.exitCode=1;}).finally(()=>{clearTimeout(deadline);if(ws)ws.close();browser.kill();});

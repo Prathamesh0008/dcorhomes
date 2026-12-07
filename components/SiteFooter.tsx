@@ -81,12 +81,11 @@ const socialLinks = [
 ];
 
 const socialClass =
-  'inline-flex size-10 shrink-0 items-center justify-center rounded-full border border-solid border-[#FFFFFF35] bg-[#FFFFFF08] text-white transition-all duration-300 hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white motion-reduce:transform-none';
-
+  'inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-solid border-[#FFFFFF35] bg-[#FFFFFF08] text-white transition-all duration-300 hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white motion-reduce:transform-none';
 const footerHeading =
   'mb-4 text-[13px] font-semibold uppercase tracking-[1.8px] text-[#C4AC89]';
 
-const footerLink =
+const footerLink = 
   'text-[14px] leading-6 text-[#D2D9CB] transition-colors duration-200 hover:text-white';
 
 export default function SiteFooter({
