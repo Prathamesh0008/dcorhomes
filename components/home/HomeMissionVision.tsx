@@ -2,8 +2,8 @@ import Container from "@/components/ui/Container";
 
 export default function HomeMissionVision() {
   return (
-    <section className="mt-6 w-full bg-[#ACBDAF] pb-8 md:pb-10">
-      <Container className="grid gap-8 py-6 text-center md:grid-cols-2 md:gap-12 md:py-8 lg:gap-16">
+    <section className="mt-6 grid w-full content-center bg-[#ACBDAF] py-16 md:py-20 lg:min-h-[400px] lg:py-24">
+      <Container className="grid items-center gap-8 text-center md:grid-cols-2 md:gap-12 lg:gap-16">
 
         {/* Our Mission */}
         <div className="mx-auto max-w-[680px]">
