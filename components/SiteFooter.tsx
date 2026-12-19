@@ -39,6 +39,7 @@ function PinterestIcon() {
       height="19"
       viewBox="0 0 24 24"
       fill="currentColor"
+      className="group-hover:text-[#E60023]"
       aria-hidden="true"
     >
       <path d="M12 0a12 12 0 0 0-4.37 23.18c-.06-.95-.01-2.1.24-3.13l1.55-6.55s-.39-.79-.39-1.96c0-1.84 1.07-3.22 2.4-3.22 1.13 0 1.68.85 1.68 1.87 0 1.14-.73 2.84-1.1 4.42-.31 1.32.66 2.4 1.96 2.4 2.35 0 4.16-2.48 4.16-6.06 0-3.17-2.28-5.39-5.54-5.39-3.77 0-5.99 2.83-5.99 5.76 0 1.14.44 2.36.99 3.02.11.13.12.25.09.39l-.37 1.51c-.06.24-.19.29-.44.17-1.65-.77-2.68-3.18-2.68-5.12 0-4.17 3.03-8 8.74-8 4.59 0 8.15 3.27 8.15 7.64 0 4.56-2.88 8.23-6.87 8.23-1.34 0-2.6-.7-3.04-1.52l-.83 3.13c-.3 1.15-1.1 2.59-1.64 3.47A12 12 0 1 0 12 0z" />
@@ -46,42 +47,37 @@ function PinterestIcon() {
   );
 }
 
-/* Replace with actual Dcorhome profile URLs */
 const socialLinks = [
-  {
-    name: 'X',
-    href: '',
-    Icon: XIcon,
-    hover: 'hover:bg-black hover:border-white focus-visible:bg-black active:bg-black',
-  },
-  {
-    name: 'YouTube',
-    href: '',
-    Icon: Youtube,
-    hover: 'hover:bg-[#FF0000] hover:border-[#FF0000] focus-visible:bg-[#FF0000] active:bg-[#FF0000]',
-  },
+  { name: 'X', href: 'https://x.com/dcorhome', Icon: XIcon },
+  { name: 'YouTube', href: '', Icon: () => <Youtube className="group-hover:text-[#FF0000]" /> },
   {
     name: 'Facebook',
-    href: '',
-    Icon: Facebook,
-    hover: 'hover:bg-[#1877F2] hover:border-[#1877F2] focus-visible:bg-[#1877F2] active:bg-[#1877F2]',
+    href: 'https://www.facebook.com/profile.php?id=61595957318613',
+    Icon: () => (
+      <Facebook className="group-hover:fill-current group-hover:text-[#0866FF] group-focus-visible:fill-current group-focus-visible:text-[#0866FF]" />
+    ),
   },
   {
     name: 'Instagram',
-    href: '',
-    Icon: Instagram,
-    hover: 'hover:bg-[linear-gradient(45deg,#FCAF45,#F77737,#E1306C,#C13584,#833AB4)] hover:border-transparent focus-visible:bg-[#E1306C] active:bg-[#E1306C]',
+    href: 'https://www.instagram.com/_dcorhome_/',
+    Icon: () => (
+      <Instagram className="group-hover:[stroke:url(#footer-instagram)] group-focus-visible:[stroke:url(#footer-instagram)]">
+        <defs>
+          <linearGradient id="footer-instagram" x1="0%" y1="100%" x2="100%" y2="0%" gradientUnits="userSpaceOnUse">
+            <stop stopColor="#FFDC80" />
+            <stop offset="30%" stopColor="#F77737" />
+            <stop offset="60%" stopColor="#E1306C" />
+            <stop offset="100%" stopColor="#833AB4" />
+          </linearGradient>
+        </defs>
+      </Instagram>
+    ),
   },
-  {
-    name: 'Pinterest',
-    href: '',
-    Icon: PinterestIcon,
-    hover: 'hover:bg-[#BD081C] hover:border-[#BD081C] focus-visible:bg-[#BD081C] active:bg-[#BD081C]',
-  },
+  { name: 'Pinterest', href: '', Icon: PinterestIcon },
 ];
 
 const socialClass =
-  'inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full border border-solid border-[#FFFFFF35] bg-[#FFFFFF08] text-white transition-all duration-300 hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white motion-reduce:transform-none';
+  'group inline-flex size-10 shrink-0 items-center justify-center text-white';
 const footerHeading =
   'mb-4 text-[13px] font-semibold uppercase tracking-[1.8px] text-[#C4AC89]';
 
@@ -134,7 +130,7 @@ export default function SiteFooter({
             className="flex flex-wrap items-center gap-2.5"
             aria-label="Social media"
           >
-            {socialLinks.map(({ name, href, Icon, hover }) =>
+            {socialLinks.map(({ name, href, Icon }) =>
               href ? (
                 <a
                   key={name}
@@ -142,17 +138,15 @@ export default function SiteFooter({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label={`Dcorhome on ${name}`}
-                  title={name}
-                  className={`${socialClass} ${hover}`}
+                  className={`${socialClass} focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white`}
                 >
                   <Icon />
                 </a>
               ) : (
                 <span
                   key={name}
-                  title={`${name} — profile link not configured`}
                   aria-label={`${name} — coming soon`}
-                  className={`${socialClass} ${hover}`}
+                  className={socialClass}
                 >
                   <Icon />
                 </span>
