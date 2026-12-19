@@ -78,7 +78,7 @@ export default async function HomeBelowHero() {
 
 
 {/* Exclusive Curtain Deals Banner */}
-<section
+{/* <section
   aria-labelledby="home-client-experiences"
   className="w-full bg-[#E5ECE2] py-6 md:py-9"
 >
@@ -94,7 +94,7 @@ export default async function HomeBelowHero() {
       <ClientTestimonialsSlider />
     </div>
   </Container>
-</section>
+</section> */}
       {/* About Us Section */}
       <Container as="section" className="pt-8 md:pt-10">
         <div className="grid items-center gap-8 md:grid-cols-2 md:gap-10">
