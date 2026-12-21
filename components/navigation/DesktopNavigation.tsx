@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import NavigationDropdown, { dropdownLink, navigationLink } from "./NavigationDropdown";
-export const mainLinks = [{ href: "/", label: "Home" }, { href: "/collections", label: "Fabrics" }, { href: "/studio", label: "Design Studio" }];
+export const mainLinks = [{ href: "/", label: "Home" }, { href: "/collections", label: "Fabrics" }, { href: "/studio", label: "Design Studio" }, { href: "/blog", label: "Blog" }];
 export const aboutLinks = [{ href: "/about", label: "About Us" }, { href: "/contact", label: "Contact Us" }];
 export const exploreLinks = [{ href: "/measure", label: "Size Guide" }, { href: "/inspiration", label: "Inspiration" }, { href: "/faq", label: "FAQ" }];
 export function routeActive(pathname: string, href: string) { return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/"); }

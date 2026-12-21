@@ -283,17 +283,7 @@ export default async function HomeBelowHero() {
     <div className="grid grid-cols-1 items-stretch gap-5 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6">
 
       {articles.slice(0, 3).map((article, index) => {
-        const temporaryImages = [
-          'https://images.pexels.com/photos/6782480/pexels-photo-6782480.jpeg?auto=compress&cs=tinysrgb&w=1000',
-          'https://images.pexels.com/photos/12106036/pexels-photo-12106036.jpeg?auto=compress&cs=tinysrgb&w=1000',
-          'https://images.pexels.com/photos/15679399/pexels-photo-15679399.jpeg?auto=compress&cs=tinysrgb&w=1000',
-        ];
-
-        const categories = [
-          'Curtains',
-          'Sheer & Blackout',
-          'Fabric & Colours',
-        ];
+        const categories = ['Curtains', 'Sheer & Blackout', 'Fabric & Colours'];
 
         return (
           <Link
@@ -305,11 +295,11 @@ export default async function HomeBelowHero() {
             {/* Blog Image */}
             <div className="aspect-[16/12] w-full overflow-hidden bg-[#E5E2DC]">
               <img
-                src={temporaryImages[index] || article.image}
-                alt={article.title}
+                src={article.image}
+                alt={article.imageAlt || article.title}
                 loading="lazy"
                 decoding="async"
-                className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                className="h-full w-full object-contain"
               />
             </div>
 
@@ -342,7 +332,7 @@ export default async function HomeBelowHero() {
     {/* View All Blogs */}
     <div className="mt-7 text-center">
       <Link
-        href="/inspiration"
+        href="/blog"
         className="inline-flex items-center gap-3 border-b border-solid border-[#34563E] pb-1 text-sm font-semibold text-[#34563E] transition-colors hover:text-[#505C82]"
       >
         View all blogs
