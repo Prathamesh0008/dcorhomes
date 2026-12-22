@@ -8,10 +8,10 @@ import VisualizerGuide, { article, path, RoomComparison } from "./ai-curtain-vis
 
 import HotelGuide, { article as hotelArticle, path as hotelPath, HotelCover } from "./curtain-fabrics-for-hotels-and-resorts-in-India/HotelGuide";
 
-const guides = [
-  { article: hotelArticle, path: hotelPath, Cover: HotelCover, Guide: HotelGuide },
-  { article, path, Cover: RoomComparison, Guide: VisualizerGuide },
-];
+const bannerSizes = new Map([
+  ["best-curtain-designs-for-indian-homes-2027", { width: 874, height: 699 }],
+  ["modern-curtain-designs-for-2bhk-and-3bhk-flats", { width: 1672, height: 941 }],
+]);
 
 export const metadata = pageMetadata("Curtain Blog", "Curtain ideas and practical guides for your home.", "/blog");
 
@@ -45,6 +45,21 @@ export default async function Blog() {
     return post ? [{ ...feature, image: post.image, imageAlt: post.imageAlt || post.title }] : [];
   });
   const posts = articles.sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
+  const guides = [
+    { article: hotelArticle, path: hotelPath, cover: <HotelCover />, Guide: HotelGuide },
+    { article, path, cover: <RoomComparison />, Guide: VisualizerGuide },
+    ...posts.flatMap(post => {
+      const size = bannerSizes.get(post.slug);
+      if (!size) return [];
+      return [{
+        article: post,
+        path: `/inspiration/${post.slug}`,
+        cover: <Image src={post.image} alt={post.imageAlt || post.title} {...size} sizes="(max-width: 767px) 90vw, 30vw" className="h-auto w-full rounded-lg" />,
+        Guide: null,
+      }];
+    }),
+  ];
+  const gridPosts = posts.filter(post => !bannerSizes.has(post.slug));
 
   return (
     <div className="bg-[#fffdfa] pb-16 text-[#2e211b]">
@@ -92,10 +107,10 @@ export default async function Blog() {
 
         <section>
           <h2 className={sectionTitle}>Latest articles</h2>
-          {guides.map(({ article, path, Cover, Guide }) => (
+          {guides.map(({ article, path, cover, Guide }) => (
             <article key={path} className="mb-10 overflow-hidden rounded-lg bg-[#f7f3ed]">
               <div className="grid items-center md:grid-cols-[minmax(240px,32%)_1fr]">
-                <Link href={path}><Cover /></Link>
+                <Link href={path}>{cover}</Link>
                 <div className="p-6 md:px-[8%]">
                   <h3 className="mb-4 max-w-[26ch] text-2xl font-semibold leading-tight tracking-tight lg:text-4xl">
                     <Link href={path} className="hover:underline">{article.title}</Link>
@@ -106,14 +121,16 @@ export default async function Blog() {
                   </Link>
                 </div>
               </div>
-              <details className="border-t border-[#e6dacf]">
-                <summary className="cursor-pointer px-6 py-4 text-center text-sm font-semibold hover:underline">Read the full guide on this page</summary>
-                <div className="bg-[#fffdfa] px-4"><Guide /></div>
-              </details>
+              {Guide && (
+                <details className="border-t border-[#e6dacf]">
+                  <summary className="cursor-pointer px-6 py-4 text-center text-sm font-semibold hover:underline">Read the full guide on this page</summary>
+                  <div className="bg-[#fffdfa] px-4"><Guide /></div>
+                </details>
+              )}
             </article>
           ))}
           <div className="grid grid-cols-2 gap-x-4 gap-y-9 md:grid-cols-3 lg:grid-cols-5 lg:gap-x-5">
-            {posts.map(post => (
+            {gridPosts.map(post => (
               <Link key={post.slug} href={`/inspiration/${post.slug}`} className="group">
                 <div className="relative aspect-[5/4] overflow-hidden rounded-lg bg-[#f7f3ed]">
                   <Image src={post.image} alt={post.imageAlt || post.title} fill sizes="(max-width:767px) 45vw, (max-width:1023px) 30vw, 18vw" className="object-cover" />
