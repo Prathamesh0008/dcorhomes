@@ -37,9 +37,13 @@ export default function RecentBlogCarousel({
                 href={blogPath(article)}
                 className="group flex h-full w-[84cqw] shrink-0 flex-col overflow-hidden bg-[#EAEAEA] transition-shadow duration-300 hover:shadow-md sm:w-[calc((100cqw-1.25rem)/2)] md:w-[calc((100cqw-3rem)/3)] lg:w-[calc((100cqw-4.5rem)/4)]"
               >
-                <div className="aspect-[16/12] w-full overflow-hidden bg-[#E5E2DC]">
+                <div className="aspect-[16/9] w-full overflow-hidden bg-[#E5E2DC]">
                   <img
-                    src={article.cover}
+                    src={
+                      article.slug === 'best-curtain-designs-for-indian-homes-2027'
+                        ? '/images/Blog_Images/best.png'
+                        : article.cover
+                    }
                     alt={article.title}
                     loading="lazy"
                     decoding="async"

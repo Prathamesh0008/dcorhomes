@@ -248,7 +248,7 @@ export default function SiteFooter({
           </Link>
 
           {/* Help Links */}
-          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
+          {/* <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
 
             <Link
               href="/how-it-works"
@@ -257,7 +257,7 @@ export default function SiteFooter({
               How it works
             </Link>
 
-          </div>
+          </div> */}
 
         </div>
 
