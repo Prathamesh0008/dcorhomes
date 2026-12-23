@@ -18,7 +18,16 @@ export function photoSheerSelection(design:VisualizerDesign){
  const customized=hasLayerShade(design.main)||design.photoCustomized||design.sheerColorMode==='manual';
  return design.sheer.enabled&&customized?design.sheer:null;
 }
+// The lakeside reference already includes both layers. Never bake them into a custom study.
+export function usesLakesideReference(design:VisualizerDesign){
+ const {main,sheer}=design;
+ return design.sceneId==='hero-01' && main.enabled && main.materialId===null
+  && sheer.enabled && !design.photoCustomized && design.sheerColorMode==='auto'
+  && sheer.materialId===defaultDesign.sheer.materialId && sheer.variantId===defaultDesign.sheer.variantId
+  && !sheer.previewColorId;
+}
 export function designPreviewKey(design:VisualizerDesign,photo:boolean){
+ if(photo&&usesLakesideReference(design))return JSON.stringify([design.sceneId,'original-after']);
  const main=mainPreviewSelection(design.main);
  const sheer=photo?photoSheerSelection(design):design.sheer;
  return JSON.stringify([design.sceneId,main,sheer]);

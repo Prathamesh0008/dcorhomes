@@ -8,12 +8,12 @@ export default function HomeMissionVision() {
         {/* Our Mission */}
         <div className="mx-auto max-w-[680px]">
           <h3
-            className="mb-3 text-[24px] font-semibold leading-tight text-[#24382E] md:text-[28px]"
+            className="mb-3 text-[32px] font-bold leading-tight text-[#24382E] md:text-[36px] lg:text-[40px]"
             style={{ fontFamily: "'Manrope', sans-serif" }}
           >
             Our{' '}
             <em
-              className="font-normal italic text-[#907356]"
+              className="font-bold italic text-[#907356]"
               style={{ fontFamily: "'Instrument Serif', serif" }}
             >
               Mission
@@ -21,7 +21,7 @@ export default function HomeMissionVision() {
           </h3>
 
           <p
-            className="m-0 text-[14px] font-normal leading-[1.7] text-[#666E61] md:text-[16px]"
+            className="m-0 text-[18px] font-medium leading-[1.8] text-[#666E61] md:text-[19px] lg:text-[20px]"
             style={{ fontFamily: "'Manrope', sans-serif" }}
           >
             At Dcorhome, our mission is to make beautiful interiors
@@ -35,12 +35,12 @@ export default function HomeMissionVision() {
         {/* Our Vision */}
         <div className="mx-auto max-w-[680px]">
           <h3
-            className="mb-3 text-[24px] font-semibold leading-tight text-[#24382E] md:text-[28px]"
+            className="mb-3 text-[32px] font-bold leading-tight text-[#24382E] md:text-[36px] lg:text-[40px]"
             style={{ fontFamily: "'Manrope', sans-serif" }}
           >
             Our{' '}
             <em
-              className="font-normal italic text-[#907356]"
+              className="font-bold italic text-[#907356]"
               style={{ fontFamily: "'Instrument Serif', serif" }}
             >
               Vision
@@ -48,7 +48,7 @@ export default function HomeMissionVision() {
           </h3>
 
           <p
-            className="m-0 text-[14px] font-normal leading-[1.7] text-[#666E61] md:text-[16px]"
+            className="m-0 text-[18px] font-medium leading-[1.8] text-[#666E61] md:text-[19px] lg:text-[20px]"
             style={{ fontFamily: "'Manrope', sans-serif" }}
           >
             To make Dcorhome a trusted name in curtain and upholstery

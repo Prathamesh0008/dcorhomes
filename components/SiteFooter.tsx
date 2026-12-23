@@ -16,6 +16,8 @@ import { fabricCategories } from '@/lib/curtains/categories';
 import { Brand } from './SiteHeader';
 import OfficeDetails from '@/components/editorial/OfficeDetails';
 
+const footerDirectionsUrl = 'https://www.google.com/maps/place/Nova+TechScience/@19.0450063,73.0001283,16z/data=!3m1!5s0x3be7c3e40b26967d:0x51055382b15c6d89!4m10!1m2!2m1!1sOffice+no-2,+1st+Floor,+Wadhwa+PBR,+Sector+4,+Palm+Beach+Rd,+above+The+Bread+Bar,+Nerul+West,+Nerul,+Navi+Mumbai,+Maharashtra+400706.!3m6!1s0x3be7c3401281973b:0xde08d0743866654b!8m2!3d19.0450063!4d73.0096555!15sCoUBT2ZmaWNlIG5vLTIsIDFzdCBGbG9vciwgV2FkaHdhIFBCUiwgU2VjdG9yIDQsIFBhbG0gQmVhY2ggUmQsIGFib3ZlIFRoZSBCcmVhZCBCYXIsIE5lcnVsIFdlc3QsIE5lcnVsLCBOYXZpIE11bWJhaSwgTWFoYXJhc2h0cmEgNDAwNzA2LpIBFnBoYXJtYWNldXRpY2FsX2NvbXBhbnngAQA!16s%2Fg%2F11mm8hr0lw?entry=ttu&g_ep=EgoyMDI2MTIxNi4wIKXMDSoASAFQAw%3D%3D';
+
 /* X / Twitter Icon */
 function XIcon() {
   return (
@@ -77,7 +79,7 @@ const socialLinks = [
 ];
 
 const socialClass =
-  'group inline-flex size-10 shrink-0 items-center justify-center text-white';
+  'group inline-flex size-10 shrink-0 cursor-pointer items-center justify-center text-white';
 const footerHeading =
   'mb-4 text-[13px] font-semibold uppercase tracking-[1.8px] text-[#C4AC89]';
 
@@ -102,8 +104,8 @@ export default function SiteFooter({
       : [['/login', 'Login']]),
     ['/collections', 'The fabric library'],
     ['/studio', 'Design your curtains'],
-    ['/measure', 'Measurement guide'],
-    ['/inspiration', 'Curtain inspiration'],
+    ['/measure', 'Size Guide'],
+    ['/inspiration', 'Inspiration'],
     ['/designs', 'Your saved designs'],
   ];
 
@@ -229,7 +231,7 @@ export default function SiteFooter({
 
           {/* Existing Office Address and Directions */}
           <div className="my-3 text-[14px] [&_p]:mb-2 [&_a]:mt-2 [&_a]:min-h-0 [&_a]:border-transparent">
-            <OfficeDetails compact />
+            <OfficeDetails compact directionsUrl={footerDirectionsUrl} />
           </div>
 
           {/* Contact Button */}
@@ -247,13 +249,6 @@ export default function SiteFooter({
 
           {/* Help Links */}
           <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
-
-            <Link
-              href="/faq"
-              className="text-[13px] text-[#D2D9CB] hover:text-white"
-            >
-              Questions &amp; answers
-            </Link>
 
             <Link
               href="/how-it-works"

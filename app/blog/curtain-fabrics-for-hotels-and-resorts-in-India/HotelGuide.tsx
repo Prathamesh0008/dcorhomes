@@ -1,3 +1,5 @@
+import BlogFaq from "@/components/editorial/BlogFaq";
+import IllustratedSection from "../IllustratedSection";
 import Image from "next/image";
 import Link from "next/link";
 import seo from "@/data/site/seo.json";
@@ -36,12 +38,13 @@ export const faqs = [
 ];
 
 export function HotelCover() {
-  return <Image src={article.image} alt={article.imageAlt} width={1672} height={941} sizes="(max-width: 820px) 90vw, 820px" className="h-auto w-full rounded-lg" />;
+  return <Image src={article.image} alt={article.imageAlt} width={1672} height={941} sizes="(max-width: 820px) 90vw, 820px" className="h-auto w-full rounded-2xl object-contain" />;
 }
 
 export default function HotelGuide() {
   return (
-    <div className="mx-auto max-w-[740px] py-8 text-base leading-[1.8] text-[#50443a] md:text-lg [&_h2]:mb-5 [&_h2]:mt-12 [&_h2]:text-3xl [&_h2]:font-semibold [&_h2]:leading-tight [&_h2]:text-[#302119] [&_h3]:mb-3 [&_h3]:mt-7 [&_h3]:text-xl [&_h3]:font-semibold [&_p]:mb-5 [&_ul]:list-disc [&_li]:mb-2 [&_a]:underline [&_a]:underline-offset-4">
+    <div className="mx-auto w-full max-w-[1152px] min-w-0 py-8 text-base leading-[1.8] text-[#50443a] md:text-lg [&_h2]:mb-5 [&_h2]:mt-12 [&_h2]:text-2xl md:[&_h2]:text-3xl [&_h2]:font-semibold [&_h2]:leading-tight [&_h2]:text-[#302119] [&_h3]:mb-3 [&_h3]:mt-7 [&_h3]:text-xl [&_h3]:font-semibold [&_p]:mb-5 [&_ul]:list-disc [&_li]:mb-2 [&_a]:underline [&_a]:underline-offset-4">
+      <div className="mx-auto w-full max-w-[760px] min-w-0">
       <p>The right curtain fabric can transform an ordinary hotel room into a welcoming, elegant and comfortable space. For hotels and resorts in Kerala, curtains are not simply decorative accessories. They play an important role in controlling sunlight, maintaining privacy and creating a relaxing atmosphere for guests.</p>
       <p>Kerala is known for its beautiful backwaters, beaches, greenery and luxury hospitality experiences. However, its humid climate and monsoon season make curtain fabric selection particularly important. Hotel owners and interior designers need fabrics that balance visual appeal, durability and ease of maintenance.</p>
       <p>Dcorhome offers a range of curtain fabric options, including linen, sheer, silk, velvet and textured fabrics, serving customers across Kerala, Karnataka and Tamil Nadu.</p>
@@ -57,14 +60,22 @@ export default function HotelGuide() {
         <li><strong>Easy maintenance:</strong> Practical materials simplify regular cleaning.</li>
         <li><strong>Energy efficiency:</strong> Suitable lined curtains may help reduce unwanted heat entering through windows.</li>
       </ul>
-      <h2>Best Curtain Fabrics for Hotels and Resorts in Kerala</h2>
-      <Image src="/images/Blog_Images/d2.png" width={1736} height={1302} sizes="(max-width: 820px) 90vw, 740px" alt="Tied-back sheer curtains framing the windows of a timber-beamed resort bedroom" className="my-8 h-auto w-full rounded-lg" />
-      <h3>1. Linen Curtains</h3>
-      <p>Linen curtains are an excellent design choice for coastal resorts and nature-inspired hotels. Their natural texture creates a relaxed and sophisticated appearance.</p>
-      <p>Linen works particularly well with wooden furniture, neutral walls and traditional Kerala-inspired interiors. However, it can wrinkle and may require lining for better privacy and sunlight protection.</p>
-      <h3>2. Sheer Curtains</h3>
-      <p>Sheer curtains allow natural daylight to enter while creating a soft and elegant atmosphere. They are suitable for hotel lounges, reception areas, restaurants and rooms overlooking scenic landscapes.</p>
-      <p>For guest bedrooms, pair sheer curtains with heavier blackout curtains to provide better privacy and light control.</p>
+      </div>
+      <IllustratedSection
+        src="/images/Blog_Images/d2.png"
+        width={1736}
+        height={1302}
+        alt="Tied-back sheer curtains framing the windows of a timber-beamed resort bedroom"
+      >
+        <h2>Best Curtain Fabrics for Hotels and Resorts in Kerala</h2>
+        <h3>1. Linen Curtains</h3>
+        <p>Linen curtains are an excellent design choice for coastal resorts and nature-inspired hotels. Their natural texture creates a relaxed and sophisticated appearance.</p>
+        <p>Linen works particularly well with wooden furniture, neutral walls and traditional Kerala-inspired interiors. However, it can wrinkle and may require lining for better privacy and sunlight protection.</p>
+        <h3>2. Sheer Curtains</h3>
+        <p>Sheer curtains allow natural daylight to enter while creating a soft and elegant atmosphere. They are suitable for hotel lounges, reception areas, restaurants and rooms overlooking scenic landscapes.</p>
+        <p>For guest bedrooms, pair sheer curtains with heavier blackout curtains to provide better privacy and light control.</p>
+      </IllustratedSection>
+      <div className="mx-auto w-full max-w-[760px] min-w-0">
       <h3>3. Silk Curtains</h3>
       <p>Silk curtains add a luxurious appearance through their subtle shine and graceful drape. They are suitable for premium suites, heritage hotels and formal reception spaces.</p>
       <p>Since silk can be sensitive to moisture and direct sunlight, consider protective lining and appropriate cleaning requirements before selecting it for commercial interiors.</p>
@@ -98,19 +109,28 @@ export default function HotelGuide() {
         <li><strong>Natural grey:</strong> Suitable for contemporary spaces.</li>
       </ul>
       <p>Layered curtains, subtle textures and minimalist designs can also complement modern resort interiors.</p>
-      <h2>Customised Curtains for Hotels and Resorts</h2>
-      <Image src="/images/Blog_Images/d3.png" width={5161} height={3440} sizes="(max-width: 820px) 90vw, 740px" alt="Floor-length white sheers fitted along two adjoining walls of a hotel bedroom" className="my-8 h-auto w-full rounded-lg" />
-      <p>Every hotel has different window sizes, interior themes and functional requirements. Custom-made curtains help achieve a consistent and professional appearance throughout the property.</p>
-      <p>Benefits of customised curtains include:</p>
-      <ul className="mb-6 pl-6">
-        <li>Accurate fitting for different window sizes.</li>
-        <li>Colour coordination with existing interiors.</li>
-        <li>Fabric selection based on room requirements.</li>
-        <li>Consistent hotel branding.</li>
-        <li>Improved privacy and light control.</li>
-        <li>Unique designs for premium suites.</li>
-      </ul>
-      <p>Customised curtains can also help architects and interior designers maintain a unified design across multiple rooms.</p>
+      </div>
+      <IllustratedSection
+        src="/images/Blog_Images/d3.png"
+        width={5161}
+        height={3440}
+        alt="Floor-length white sheers fitted along two adjoining walls of a hotel bedroom"
+        imageOnRight
+      >
+        <h2>Customised Curtains for Hotels and Resorts</h2>
+        <p>Every hotel has different window sizes, interior themes and functional requirements. Custom-made curtains help achieve a consistent and professional appearance throughout the property.</p>
+        <p>Benefits of customised curtains include:</p>
+        <ul className="mb-6 pl-6">
+          <li>Accurate fitting for different window sizes.</li>
+          <li>Colour coordination with existing interiors.</li>
+          <li>Fabric selection based on room requirements.</li>
+          <li>Consistent hotel branding.</li>
+          <li>Improved privacy and light control.</li>
+          <li>Unique designs for premium suites.</li>
+        </ul>
+        <p>Customised curtains can also help architects and interior designers maintain a unified design across multiple rooms.</p>
+      </IllustratedSection>
+      <div className="mx-auto w-full max-w-[760px] min-w-0">
       <h2>Curtains for Hotels vs Curtains for Home Design</h2>
       <div className="my-7 overflow-x-auto rounded-lg border border-[#e6dacf]">
         <table className="w-full border-collapse text-left text-sm md:text-base [&_th]:p-3 [&_td]:p-3 [&_td]:align-top [&_tr]:border-b [&_tr]:border-[#eee4da]">
@@ -142,12 +162,8 @@ export default function HotelGuide() {
       <p>Selecting the right curtain fabric is essential for creating comfortable and attractive hotels and resorts in Kerala. Linen, sheer, textured and blackout curtains offer different benefits depending on the room&apos;s purpose.</p>
       <p>By considering climate, maintenance, privacy and interior aesthetics, hospitality businesses can create welcoming spaces for their guests.</p>
       <h2>Frequently Asked Questions (FAQs)</h2>
-      {faqs.map(({ question, answer }, index) => (
-        <section key={question} className="border-b border-[#e6dacf]">
-          <h3>{index + 1}. {question}</h3>
-          <p>{answer}</p>
-        </section>
-      ))}
+      <BlogFaq items={faqs} />
+      </div>
     </div>
   );
 }

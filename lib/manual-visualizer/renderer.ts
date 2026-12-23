@@ -1,6 +1,6 @@
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { scenes, rendererVersion, constructions, type Scene, type ConstructionAssets } from './manifest';
-import { mainPreviewSelection, photoSheerSelection, resolveLayer, validateDesign, type VisualizerDesign } from './model';
+import { mainPreviewSelection, photoSheerSelection, resolveLayer, usesLakesideReference, validateDesign, type VisualizerDesign } from './model';
 import { renderCapability, type Rect } from './types';
 import { drapePanels, resolveFloorLengthDrape } from './floor-length-layouts';
 import { loadImage } from './image-cache';
@@ -239,7 +239,7 @@ async function composePhoto(design:VisualizerDesign,records:FabricRecord[],scene
  const texturePath=choice?.material.colorMode==='tint'?choice.material.texture:choice?.variant?.textureImage;
  const w=Math.max(1,Math.min(scene.width,Math.round(width))),h=Math.round(w*scene.height/scene.width);
  const [original,after,texture]=await Promise.all([
-  loadImage(scene.base!).then(async room=>{
+  loadImage(usesLakesideReference(design)?photo.after:scene.base!).then(async room=>{
    if(room.naturalWidth!==scene.width||room.naturalHeight!==scene.height){
     throw Error('The room photographs no longer match the registered curtain geometry.');
    }

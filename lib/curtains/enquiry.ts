@@ -7,10 +7,7 @@ I'm interested in the following curtain fabric:
 Fabric: ${f.name}
 Collection: ${f.collection || f.brand || f.category}
 Color: ${v?.name || 'Please advise'}
-Shade Code: ${v?.colorCode || 'Not supplied'}
-Fabric SKU: ${f.sku || 'Not supplied'}
-Variant SKU: ${v?.variantSku || 'Not supplied'}
-${f.fabricWidthCm!=null?'Fabric roll width: '+f.fabricWidthCm+' cm\n':''}${f.weightGsm!=null?'Weight: '+f.weightGsm+' GSM\n':''}Record: ${f.source==='demo'?'DEMO - availability unverified':'Supplier catalogue'}
+${v?.colorCode?'Shade Code: '+v.colorCode+'\n':''}${f.sku?'Fabric SKU: '+f.sku+'\n':''}${v?.variantSku?'Variant SKU: '+v.variantSku+'\n':''}${f.fabricWidthCm!=null?'Fabric roll width: '+f.fabricWidthCm+' cm\n':''}${f.weightGsm!=null?'Weight: '+f.weightGsm+' GSM\n':''}Record: ${f.source==='demo'?'DEMO - availability unverified':'Supplier catalogue'}
 
 Please share fabric availability, full specifications, and quotation details.
 

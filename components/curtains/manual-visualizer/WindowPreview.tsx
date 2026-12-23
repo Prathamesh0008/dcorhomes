@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowUpRight, ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { scenes } from '@/lib/manual-visualizer/manifest';
-import { designPreviewKey, mainPreviewSelection, type VisualizerDesign } from '@/lib/manual-visualizer/model';
+import { designPreviewKey, mainPreviewSelection, usesLakesideReference, type VisualizerDesign } from '@/lib/manual-visualizer/model';
 import { composeDesign } from '@/lib/manual-visualizer/renderer';
 import { renderCapability } from '@/lib/manual-visualizer/types';
 import StudioImage from './StudioImage';
@@ -58,7 +58,7 @@ export default function WindowPreview({design, records, onReady, onSelectSample}
  const imageFailed = imageError === scene.id;
  const visibleFrame = live && frame.sceneId === scene.id;
  const ready = visibleFrame && frame.key === key && frame.width === width && !error && !imageFailed;
- const sliderReady = ready && capability.mode === 'live-study' && mainSelection !== null;
+ const sliderReady = ready && capability.mode === 'live-study' && (mainSelection !== null || usesLakesideReference(design));
 
  function show(value: number) {
   const previous = reveal.current;

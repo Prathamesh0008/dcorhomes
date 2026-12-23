@@ -8,7 +8,8 @@ import HomeClientExperiences from './HomeClientExperiences';
 import HomeContactForm from './HomeContactForm';
 import contactStyles from './HomeContact.module.css';
 import { homepageCatalogue } from '@/lib/server/homepage-catalogue';
-import { editorialContent } from '@/lib/server/content';
+import { publishedBlogs } from '@/lib/server/blogs';
+import RecentBlogCarousel from './RecentBlogCarousel';
 import ClientTestimonialsSlider from "./ClientTestimonialsSlider";
 
 
@@ -61,14 +62,20 @@ const button =
   'inline-flex min-h-12 items-center justify-center gap-8 bg-[#34563e] px-6 text-sm font-medium text-white transition-colors hover:bg-[#243f2d]';
 
 export default async function HomeBelowHero() {
-  const [{ records }, { articles }] = await Promise.all([
+  const [{ records }, blogs] = await Promise.all([
     homepageCatalogue(),
-    editorialContent(),
+    publishedBlogs(),
   ]);
 
   const featured = records
     .filter(f => f.active !== false && f.images?.length)
     .slice(0, 5);
+  const featuredBlogs = [
+    'best-curtain-designs-for-indian-homes-2027',
+    'modern-curtain-designs-for-2bhk-and-3bhk-flats',
+    'curtain-fabrics-for-hotels-and-resorts-in-India',
+    'ai-curtain-visualizers',
+  ].flatMap(slug => blogs.filter(blog => blog.slug === slug));
 
   return (
     <>
@@ -263,85 +270,7 @@ export default async function HomeBelowHero() {
       </section>
 
 
-{/* Our Recent Blog Section */}
-<section
-  aria-labelledby="recent-blog-heading"
-  className="w-full bg-white py-8 md:py-12"
-  style={{ fontFamily: "'Manrope', sans-serif" }}
->
-  <Container>
-
-    {/* Section Heading */}
-    <h2
-      id="recent-blog-heading"
-      className="heading mb-8 text-center text-[28px] font-semibold leading-tight text-[#243A2E] md:mb-10 md:text-[34px]"
-    >
-      Our Recent Blog
-    </h2>
-
-    {/* Blog Cards */}
-    <div className="grid grid-cols-1 items-stretch gap-5 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6">
-
-      {articles.slice(0, 3).map((article, index) => {
-        const categories = ['Curtains', 'Sheer & Blackout', 'Fabric & Colours'];
-
-        return (
-          <Link
-            key={article.slug}
-            href={`/inspiration/${article.slug}`}
-            className="group flex h-full min-w-0 flex-col overflow-hidden bg-[#EAEAEA] transition-shadow duration-300 hover:shadow-md"
-          >
-
-            {/* Blog Image */}
-            <div className="aspect-[16/12] w-full overflow-hidden bg-[#E5E2DC]">
-              <img
-                src={article.image}
-                alt={article.imageAlt || article.title}
-                loading="lazy"
-                decoding="async"
-                className="h-full w-full object-contain"
-              />
-            </div>
-
-            {/* Blog Content */}
-            <div className="flex flex-1 flex-col px-5 py-5">
-
-              {/* Category */}
-              <p className="mb-2 text-[13px] font-medium text-[#B65E43]">
-                {categories[index]}
-              </p>
-
-              {/* Blog Title */}
-              <h3 className="mb-3 text-[19px] font-semibold leading-[1.4] text-[#252D3B] transition-colors group-hover:text-[#34563E] md:text-[21px]">
-                {article.title}
-              </h3>
-
-              {/* Read More */}
-              <span className="mt-auto inline-flex items-center gap-2 pt-2 text-[13px] font-medium text-[#34563E]">
-                Read more
-                <ArrowRight size={15} />
-              </span>
-
-            </div>
-          </Link>
-        );
-      })}
-
-    </div>
-
-    {/* View All Blogs */}
-    <div className="mt-7 text-center">
-      <Link
-        href="/blog"
-        className="inline-flex items-center gap-3 border-b border-solid border-[#34563E] pb-1 text-sm font-semibold text-[#34563E] transition-colors hover:text-[#505C82]"
-      >
-        View all blogs
-        <ArrowRight size={15} />
-      </Link>
-    </div>
-
-  </Container>
-</section>
+      <RecentBlogCarousel articles={featuredBlogs} />
 
 
       {/* Home Enquiry Section */}
