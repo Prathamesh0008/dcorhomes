@@ -6,6 +6,8 @@ import { drapePanels, resolveFloorLengthDrape } from './floor-length-layouts';
 import { loadImage } from './image-cache';
 import { heroMaskSize } from './hero-curtain-masks';
 import { heroSheerMasks } from './hero-sheer-masks';
+import { restoreLakesideForeground } from './lakeside-foreground';
+import { hasWindowDetails, photoDetails } from './photo-details';
 import { clamp, linear, srgb, mirroredCoordinate, textileLuminance, clothLighting } from './sampling';
 export { loadImage } from './image-cache';
 
@@ -225,6 +227,21 @@ async function photoWithVoile(scene:Scene,room:HTMLImageElement,width:number,hei
   context.restore();
  };
  drawInside(openings,voile);
+ if(scene.photo && hasWindowDetails(scene.id)){
+  const dressed=await loadImage(scene.photo.after);
+  check(signal);
+  const weights=photoDetails(scene.id,'sheer',pixels(dressed,width,height),width,height);
+  if(weights){
+   const base=pixels(room,width,height);
+   const frame=context.getImageData(0,0,width,height);
+   for(let p=0;p<weights.length;p++){
+    if(!weights[p])continue;
+    const opacity=weights[p]/255;
+    for(let i=p*4;i<p*4+3;i++)frame.data[i]+=(base[i]-frame.data[i])*opacity;
+   }
+   context.putImageData(frame,0,0);
+  }
+ }
  if(mask.foreground)drawInside(new Path2D(mask.foreground.join(' ')),room);
  remember(cacheKey,canvas);
  return canvas;
@@ -237,13 +254,15 @@ async function composePhoto(design:VisualizerDesign,records:FabricRecord[],scene
  const choice=mask&&main?resolveLayer(main,records):null;
  const sheer=photoSheerSelection(design);
  const texturePath=choice?.material.colorMode==='tint'?choice.material.texture:choice?.variant?.textureImage;
- const w=Math.max(1,Math.min(scene.width,Math.round(width))),h=Math.round(w*scene.height/scene.width);
- const [original,after,texture]=await Promise.all([
+ const lakeside=scene.id==='hero-01' && Boolean(choice||sheer);
+ const outputWidth=Math.max(1,Math.min(scene.width,Math.round(width)));
+ const w=lakeside?scene.width:outputWidth,h=Math.round(w*scene.height/scene.width);
+ const [room,after,texture]=await Promise.all([
   loadImage(usesLakesideReference(design)?photo.after:scene.base!).then(async room=>{
    if(room.naturalWidth!==scene.width||room.naturalHeight!==scene.height){
     throw Error('The room photographs no longer match the registered curtain geometry.');
    }
-   return sheer ? (await photoWithVoile(scene,room,w,h,sheer,records,signal))??room : room;
+   return room;
   }),
   choice?loadImage(photo.after):null,
   texturePath?loadImage(texturePath):null,
@@ -252,9 +271,19 @@ async function composePhoto(design:VisualizerDesign,records:FabricRecord[],scene
  if(after&&(after.naturalWidth!==scene.width||after.naturalHeight!==scene.height)){
   throw Error('The room photographs no longer match the registered curtain geometry.');
  }
+ const original=sheer ? (await photoWithVoile(scene,room,w,h,sheer,records,signal))??room : room;
+ check(signal);
  const result=surface(w,h);
+ function finish(){
+  if(lakeside)restoreLakesideForeground(result.context,room,after);
+  if(w===outputWidth)return result.canvas;
+  const output=surface(outputWidth,Math.round(outputWidth*scene.height/scene.width));
+  output.context.drawImage(result.canvas,0,0,output.canvas.width,output.canvas.height);
+  result.canvas.width=0;
+  return output.canvas;
+ }
  result.context.drawImage(original,0,0,w,h);
- if(!mask||!choice||!after)return result.canvas;
+ if(!mask||!choice||!after)return finish();
 
  const stencil=surface(w,h);
  stencil.context.scale(w/heroMaskSize.width,h/heroMaskSize.height);
@@ -266,14 +295,15 @@ async function composePhoto(design:VisualizerDesign,records:FabricRecord[],scene
 
  const frame=result.context.getImageData(0,0,w,h),colors=frame.data;
  const folds=pixels(after,w,h);
+ const foreground=photoDetails(scene.id,'main',folds,w,h);
  const luminance=(i:number)=>.2126*linearChannel[folds[i]]+.7152*linearChannel[folds[i+1]]+.0722*linearChannel[folds[i+2]];
  let total=0,count=0;
  for(let i=0;i<colors.length;i+=4){
-  if(alpha[i+3]!==255)continue;
+  if(alpha[i+3]!==255 || (foreground?.[i/4]??0)>127)continue;
   total+=luminance(i);
   count++;
  }
- if(!count)return result.canvas;
+ if(!count)return finish();
  const reference=Math.max(.003,total/count);
  const rgb=[1,3,5].map(i=>linear(parseInt(choice.hex.slice(i,i+2),16)));
  const weave=texture?textileLuminance(pixels(texture,256,256)):null;
@@ -289,14 +319,16 @@ async function composePhoto(design:VisualizerDesign,records:FabricRecord[],scene
    // Use the photographed luminance for folds and highlights. The textile
    // sample supplies fine detail and the selected shade supplies the colour.
    const light=clamp(Math.pow(luminance(i)/reference,.58),.13,2.25)*detail;
+   const protectedPart=(foreground?.[i/4]??0)/255;
    for(let c=0;c<3;c++){
     const tinted=srgb(clamp(rgb[c]*light));
-    colors[i+c]+=(tinted-colors[i+c])*coverage;
+    const composite=tinted+(folds[i+c]-tinted)*protectedPart;
+    colors[i+c]+=(composite-colors[i+c])*coverage;
    }
   }
  }
  result.context.putImageData(frame,0,0);
- return result.canvas;
+ return finish();
 }
 
 export async function composeDesign(design:VisualizerDesign,records:FabricRecord[],width=960,signal?:AbortSignal){
