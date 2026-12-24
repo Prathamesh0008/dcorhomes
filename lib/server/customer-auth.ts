@@ -10,10 +10,17 @@ import { authConfiguration, authConfigurationIssues, emailLinkOrigin } from './a
 import { activeSession, normalizeUserId, validUserId } from './member-policy';
 import { EmailDeliveryError, sendMemberInvitationEmail, sendPasswordResetConfirmation, sendPasswordResetEmail } from '../send-email';
 import { AsyncLocalStorage } from 'node:async_hooks';
-const credentialAttempt = new AsyncLocalStorage<{ id: string; version: number } | null>();
+type MemberRole = 'admin' | 'user';
+const credentialAttempt = new AsyncLocalStorage<{ id: string; version: number; role: MemberRole } | null>();
 export async function runMemberLogin<T>(userId: string, action: () => Promise<T>) {
-  const user = await (await mongoDatabase()).collection('users').findOne({ normalizedUserId: normalizeUserId(userId), role: 'admin', status: 'active' });
-  return credentialAttempt.run(user ? { id: String(user._id), version: user.sessionVersion } : null, action);
+  const user = await (await mongoDatabase()).collection('users').findOne({
+    normalizedUserId: normalizeUserId(userId), role: { $in: ['admin', 'user'] }, status: 'active',
+  });
+  const role = user?.role === 'admin' || user?.role === 'user' ? user.role : null;
+  const result = await credentialAttempt.run(user && role
+    ? { id: String(user._id), version: user.sessionVersion, role }
+    : null, action);
+  return { result, role };
 }
 
 export function customerAuthReady() {
@@ -47,7 +54,7 @@ logger: {
         if (!ObjectId.isValid(user.id)) throw new Error('Reset approval is unavailable.');
         const userId = new ObjectId(user.id), tokenHash = createHash('sha256').update(token).digest('hex');
      const invitation = await db.collection('users').findOne({
-       _id: userId, role: 'admin', status: 'active', 'invitation.status': 'sending',
+       _id: userId, role: { $in: ['admin', 'user'] }, status: 'active', 'invitation.status': 'sending',
      }, { projection: { name: 1, userId: 1, email: 1, 'invitation.attemptId': 1 } });
      if (invitation) {
        const attemptId = invitation.invitation?.attemptId;
@@ -64,7 +71,7 @@ logger: {
            String(invitation.name || invitation.userId),
            String(invitation.userId),
            `${origin}/reset-password?token=${encodeURIComponent(token)}`,
-           `${origin}/admin/login`,
+           `${origin}${invitation.role === 'admin' ? '/admin/login' : '/login'}`,
            `dcorhome-user-invitation-${attemptId}`
          );
        } catch (error) {
@@ -141,13 +148,13 @@ logger: {
         if (!ObjectId.isValid(user.id)) throw new Error('Password reset could not be finalized.');
         const userId = new ObjectId(user.id), now = new Date();
         const existing = await db.collection('users').findOne({
-          _id: userId, role: 'admin', status: 'active',
+          _id: userId, role: { $in: ['admin', 'user'] }, status: 'active',
         }, { projection: { 'invitation.status': 1 } });
         const completingInvitation = existing?.invitation?.status === 'sent';
         const updated = await db.collection('users').updateOne({
-          _id: userId, role: 'admin', status: 'active',
+          _id: userId, role: { $in: ['admin', 'user'] }, status: 'active',
           $or: [
-            { 'passwordResetRequest.status': 'approved' },
+            { role: 'admin', 'passwordResetRequest.status': 'approved' },
             { 'invitation.status': 'sent' },
           ],
         }, {
@@ -224,7 +231,7 @@ logger: {
       before: async session => {
         const attempt = credentialAttempt.getStore();
         if (!attempt || attempt.id !== session.userId) throw new APIError('UNAUTHORIZED', { message: 'Unable to sign in.' });
-        const user = await db.collection('users').findOne({ _id: new ObjectId(session.userId), role: 'admin', status: 'active', sessionVersion: attempt.version });
+        const user = await db.collection('users').findOne({ _id: new ObjectId(session.userId), role: attempt.role, status: 'active', sessionVersion: attempt.version });
         if (!user) throw new APIError('UNAUTHORIZED', { message: 'Unable to sign in. Check your User ID and password.' });
         return { data: { ...session, sessionVersion: attempt.version } };
       },
@@ -243,9 +250,10 @@ export async function validatedCustomerSession(requestHeaders: Headers, allowPas
   // Cookie caching is disabled. The adapter reads the current account with
   // the signed session, including status and version, on every authorized request.
   const current = result.user;
-  if (!activeSession(current, result.session.sessionVersion) || current.role !== 'admin') return null;
+  const role: MemberRole | null = current.role === 'admin' || current.role === 'user' ? current.role : null;
+  if (!activeSession(current, result.session.sessionVersion) || !role) return null;
   if (current.mustChangePassword && !allowPasswordChange) return null;
   return { ...result, user: { ...current, name: String(current.name),
-    userId: String(current.displayUsername), email: String(current.email || ''), role: 'admin' as const,
+    userId: String(current.displayUsername), email: String(current.email || ''), role,
     mustChangePassword: Boolean(current.mustChangePassword), sessionVersion: Number(current.sessionVersion) } };
 }

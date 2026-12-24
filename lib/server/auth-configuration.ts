@@ -26,12 +26,14 @@ export function emailLinkOrigin() {
   for (const value of [process.env.BETTER_AUTH_URL, process.env.SITE_URL]) {
     try {
       const url = new URL(value || '');
-      if (!localHosts.includes(url.hostname) && url.protocol === 'https:' &&
+      const publicDomain = ['www.dcorhome.com', 'dcorhome.com'].includes(url.hostname.toLowerCase());
+      if (publicDomain && url.protocol === 'https:' &&
           !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash) {
-        return url.origin;
+        return productionEmailOrigin;
       }
     } catch { /* Try the other configured URL before using the production domain. */ }
   }
+  // Local authentication URLs must never appear in public email links.
   return productionEmailOrigin;
 }
 

@@ -20,7 +20,7 @@ Only for a database with no existing administrator:
 npm run auth:bootstrap -- dcorhome-admin "Owner Full Name" <real-owner-email>
 ```
 
-Replace the email placeholder before executing. The script prompts for the password with hidden input, confirms it, and refuses to run when an administrator already exists. Never put the password in command arguments or chat. After signing in, create additional accounts through `/admin/users` and share temporary passwords privately. Members must change temporary passwords before private access.
+Replace the email placeholder before executing. The script prompts for the password with hidden input, confirms it, and refuses to run when an administrator already exists. Never put the password in command arguments or chat. After signing in, create additional accounts through `/admin/users`; new users receive a single-use password setup link by email.
 
 ## Environment and deployment
 

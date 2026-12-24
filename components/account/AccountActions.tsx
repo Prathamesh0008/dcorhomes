@@ -8,8 +8,10 @@ import { Feedback } from "./FormControls";
 
 export function Logout({
   compact = false,
+  redirectTo = '/admin/login',
 }: {
   compact?: boolean;
+  redirectTo?: string;
 } = {}) {
 
   const [busy, setBusy] = useState(false);
@@ -28,7 +30,7 @@ export function Logout({
         throw Error("Sign-out failed.");
       }
 
-      window.location.replace("/admin/login");
+      window.location.replace(redirectTo);
 
     } catch {
       setMessage("Could not log out. Please try again.");

@@ -49,11 +49,13 @@ const invitationOnly = process.argv.includes('--invitation-only');
     assert.equal(created.status, 201);
     const member = await created.json();
     assert.equal(member.temporaryPassword, undefined);
+    assert.equal(member.role, 'user');
     assert.equal(member.invitationStatus, 'email_failed');
     const memberId = new (require('mongodb').ObjectId)(member.id);
     const countBeforeRetry = await db.collection('users').countDocuments({ _id: memberId });
     assert.equal(countBeforeRetry, 1);
     let record = await db.collection('users').findOne({ _id: memberId });
+    assert.equal(record.role, 'user');
     assert.equal(record.email, 'invitation@example.invalid');
     assert.equal(record.invitation.status, 'email_failed');
     assert.equal(record.mustChangePassword, true);
@@ -85,8 +87,29 @@ const invitationOnly = process.argv.includes('--invitation-only');
     assert.equal((await api('/api/account/password-reset/complete', 'POST', { token: setupToken, newPassword: randomPassword() })).status, 400);
     const signedInMember = await login('invitation-member', setupPassword);
     assert.equal(signedInMember.status, 200);
+    assert.equal((await signedInMember.clone().json()).role, 'user');
     const memberCookie = cookieOf(signedInMember);
-    assert.equal((await api('/api/admin/users', 'GET', undefined, memberCookie)).status, 200);
+    assert.equal((await api('/account', 'GET', undefined, memberCookie)).status, 200);
+    assert.equal((await api('/admin/users', 'GET', undefined, memberCookie)).status, 404);
+    assert.equal((await api('/api/admin/users', 'GET', undefined, memberCookie)).status, 403);
+    assert.equal((await api('/api/admin/users', 'POST', {
+      userId: 'forbidden-admin', fullName: 'Forbidden Administrator', email: 'forbidden-admin@example.invalid', role: 'admin',
+    }, memberCookie)).status, 403);
+    assert.equal((await api(`/api/admin/users/${member.id}`, 'PATCH', { action: 'retry-user-invitation' }, memberCookie)).status, 403);
+    const members = await (await api('/api/admin/users', 'GET', undefined, cookie)).json();
+    assert.ok(members.users.some(user => user.id === member.id && user.role === 'user'));
+
+    stage = 'authorized administrator role creation';
+    assert.equal((await api('/api/admin/users', 'POST', {
+      userId: 'invalid-role', fullName: 'Invalid Role', email: 'invalid-role@example.invalid', role: 'superadmin',
+    }, cookie)).status, 400);
+    const createdAdmin = await api('/api/admin/users', 'POST', {
+      userId: 'invited-admin', fullName: 'Invited Administrator', email: 'invited-admin@example.invalid', role: 'admin',
+    }, cookie);
+    assert.equal(createdAdmin.status, 201);
+    const invitedAdmin = await createdAdmin.json();
+    assert.equal((await db.collection('users').findOne({ _id: new (require('mongodb').ObjectId)(invitedAdmin.id) })).role, 'admin');
+    assert.equal((await db.collection('users').findOne({ _id: new (require('mongodb').ObjectId)(admin.id) })).role, 'admin');
 
     stage = 'duplicate invitation suppression';
     const duplicate = await api(`/api/admin/users/${member.id}`, 'PATCH', { action: 'retry-user-invitation' }, cookie);

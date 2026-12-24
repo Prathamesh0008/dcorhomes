@@ -7,6 +7,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ r
   const returnTo = requested === 'studio' || requested === 'designs' ? requested : undefined;
   const state = await accountAuthState(true);
   const destination = returnTo === 'studio' ? '/studio?resumeCatalogue=1' : returnTo === 'designs' ? '/designs' : '/admin';
-  if (state.status === 'authenticated') redirect(state.account.user.mustChangePassword ? '/admin/change-password' : destination);
-  return <AuthPage mode="login" returnTo={returnTo} title="Welcome back." description="Private access for authorized Dcorhome administrators." notice={state.status === 'unavailable' ? 'Authentication is temporarily unavailable. Please try again later.' : undefined}/>;
+  if (state.status === 'authenticated') {
+    if (state.account.user.role === 'user') redirect(state.account.user.mustChangePassword ? '/account/change-password' : '/account');
+    redirect(state.account.user.mustChangePassword ? '/admin/change-password' : destination);
+  }
+  return <AuthPage mode="login" returnTo={returnTo} title="Welcome back." description="Sign in to your Dcorhome account." notice={state.status === 'unavailable' ? 'Authentication is temporarily unavailable. Please try again later.' : undefined}/>;
 }

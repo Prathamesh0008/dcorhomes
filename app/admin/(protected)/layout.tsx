@@ -29,12 +29,12 @@ export default async function Layout({
   // Existing authentication — unchanged
   if (!account) redirect("/admin/login");
 
-  if (account.user.mustChangePassword) {
-    redirect("/admin/change-password");
-  }
-
   if (account.user.role !== "admin") {
     notFound();
+  }
+
+  if (account.user.mustChangePassword) {
+    redirect("/admin/change-password");
   }
 
   return (

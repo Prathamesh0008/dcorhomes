@@ -94,10 +94,10 @@ export async function completeMemberPasswordReset(token: unknown, newPassword: u
   }
   const userId = new ObjectId(verification.value);
   const user = await db.collection('users').findOne({
-    _id: userId, role: 'admin', status: 'active',
+    _id: userId, status: 'active',
     $or: [
-      { 'passwordResetRequest.status': 'approved', 'passwordResetRequest.tokenHash': tokenHash(token) },
-      { 'invitation.status': 'sent', 'invitation.tokenHash': tokenHash(token) },
+      { role: 'admin', 'passwordResetRequest.status': 'approved', 'passwordResetRequest.tokenHash': tokenHash(token) },
+      { role: { $in: ['admin', 'user'] }, 'invitation.status': 'sent', 'invitation.tokenHash': tokenHash(token) },
     ],
   });
   if (!user) throw new HttpError(400, 'This reset or setup link is invalid or expired.');
@@ -110,6 +110,13 @@ export async function completeMemberPasswordReset(token: unknown, newPassword: u
     if (error instanceof APIError) throw new HttpError(400, 'This reset link is invalid or expired.');
     throw error;
   }
-  const completed = await db.collection('users').findOne({ _id: userId }, { projection: { 'passwordResetRequest.confirmationEmailStatus': 1 } });
-  return { confirmationEmailSent: completed?.passwordResetRequest?.confirmationEmailStatus === 'sent' };
+  const completed = await db.collection('users').findOne({ _id: userId }, { projection: {
+    'passwordResetRequest.confirmationEmailStatus': 1, 'invitation.status': 1,
+  } });
+  return {
+    confirmationEmailSent: completed?.passwordResetRequest?.confirmationEmailStatus === 'sent',
+    invitationCompleted: user.invitation?.status === 'sent',
+    role: user.role === 'user' ? 'user' : 'admin',
+    userId: String(user.userId),
+  };
 }

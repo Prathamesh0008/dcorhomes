@@ -38,12 +38,16 @@ async function handler(request: NextRequest) {
       mutation(request, undefined, origin);
     }
     const auth = await customerAuth();
-    const result = loginUserId ? await runMemberLogin(loginUserId, () => auth.handler(forwarded)) : await auth.handler(forwarded);
+    let loginRole: 'admin' | 'user' | null = null;
+    const login = loginUserId ? await runMemberLogin(loginUserId, () => auth.handler(forwarded)) : null;
+    if (login) loginRole = login.role;
+    const result = login?.result ?? await auth.handler(forwarded);
     if (!result.ok && endpoint === '/sign-in/username') return NextResponse.json({ message: result.status === 429 ? 'Too many sign-in attempts. Please try again later.' : 'Unable to sign in. Check your User ID and password.' }, { status: result.status === 429 ? 429 : result.status >= 500 ? 503 : 401, headers: privateHeaders });
     if (result.ok && endpoint === '/sign-in/username') {
+      if (!loginRole) return NextResponse.json({ message: 'Unable to sign in. Check your User ID and password.' }, { status: 401, headers: privateHeaders });
       // Preserve Better Auth's HttpOnly cookie; return neither password nor bearer token.
       const headers = new Headers(result.headers); headers.set('Cache-Control', 'private, no-store');
-      return new NextResponse(JSON.stringify({ success: true }), { status: 200, headers });
+      return new NextResponse(JSON.stringify({ success: true, role: loginRole }), { status: 200, headers });
     }
     if (result.ok && endpoint === '/sign-out' && hasCustomerSessionCookie(request.headers)) {
       // Better Auth can clear cookies and return success even when its database deletion fails.
