@@ -4,9 +4,11 @@ import { mongodbAdapter } from '@better-auth/mongo-adapter';
 import { username } from 'better-auth/plugins';
 import { APIError } from 'better-auth/api';
 import { ObjectId } from 'mongodb';
+import { createHash } from 'node:crypto';
 import { mongoDatabase } from './mongodb';
 import { authConfiguration, authConfigurationIssues } from './auth-configuration';
 import { activeSession, normalizeUserId, validUserId } from './member-policy';
+import { EmailDeliveryError, sendPasswordResetConfirmation, sendPasswordResetEmail } from '../send-email';
 import { AsyncLocalStorage } from 'node:async_hooks';
 const credentialAttempt = new AsyncLocalStorage<{ id: string; version: number } | null>();
 export async function runMemberLogin<T>(userId: string, action: () => Promise<T>) {
@@ -27,8 +29,100 @@ async function createCustomerAuth(origin: string) {
   const db = await mongoDatabase();
   return betterAuth({
     appName: 'Dcorhome', baseURL: origin, secret: process.env.BETTER_AUTH_SECRET,
-    database: mongodbAdapter(db), logger: { disabled: true },
-    emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 12, maxPasswordLength: 128, autoSignIn: false },
+  database: mongodbAdapter(db),
+logger: {
+  disabled: false,
+  level: 'error',
+},
+    emailAndPassword: {
+      enabled: true, disableSignUp: true, minPasswordLength: 12, maxPasswordLength: 128, autoSignIn: false,
+      resetPasswordTokenExpiresIn: 30 * 60,
+
+   sendResetPassword: async ({ user, token }) => {
+  console.info(JSON.stringify({
+    event: 'password_reset_callback_started',
+    provider: 'resend',
+  }));
+
+        if (!ObjectId.isValid(user.id)) throw new Error('Reset approval is unavailable.');
+        const userId = new ObjectId(user.id), tokenHash = createHash('sha256').update(token).digest('hex');
+        const marked = await db.collection('users').updateOne({
+          _id: userId, role: 'admin', status: 'active', 'passwordResetRequest.status': 'sending',
+        }, { $set: { 'passwordResetRequest.tokenHash': tokenHash } });
+        if (!marked.matchedCount) throw new Error('Reset approval is unavailable.');
+        const request = await db.collection('users').findOne({ _id: userId }, { projection: { 'passwordResetRequest.attemptId': 1 } });
+        const attemptId = request?.passwordResetRequest?.attemptId;
+        if (typeof attemptId !== 'string') throw new Error('Reset approval is unavailable.');
+        const { origin } = authConfiguration();
+        if (!origin) throw new Error('Reset approval is unavailable.');
+        let delivery: { id: string; status: number };
+        try {
+          delivery = await sendPasswordResetEmail(user.email, user.name, `${origin}/reset-password?token=${encodeURIComponent(token)}`,
+            `dcorhome-password-reset-${attemptId}`);
+        } catch (error) {
+          const failure = error instanceof EmailDeliveryError
+            ? { category: error.category, status: error.httpStatus, providerError: error.providerError, message: error.message }
+            : { category: 'email_callback_failure', status: null, providerError: 'unknown', message: 'Email sending failed before Resend acceptance.' };
+          await db.collection('users').updateOne({
+            _id: userId, 'passwordResetRequest.status': 'sending', 'passwordResetRequest.attemptId': attemptId,
+            'passwordResetRequest.tokenHash': tokenHash,
+          }, { $set: { 'passwordResetRequest.emailDeliveryStatus': 'failed',
+            'passwordResetRequest.emailFailureCategory': failure.category,
+            'passwordResetRequest.emailFailureStatus': failure.status,
+            'passwordResetRequest.emailFailureProviderError': failure.providerError,
+            'passwordResetRequest.emailFailureMessage': failure.message } });
+          console.error(JSON.stringify({ event: 'admin_password_reset_email_failure', provider: 'resend', ...failure }));
+          return;
+        }
+        const recorded = await db.collection('users').updateOne({
+          _id: userId, 'passwordResetRequest.status': 'sending', 'passwordResetRequest.attemptId': attemptId,
+          'passwordResetRequest.tokenHash': tokenHash,
+        }, { $set: { 'passwordResetRequest.emailDeliveryStatus': 'sent',
+          'passwordResetRequest.resendMessageId': delivery.id, 'passwordResetRequest.resendStatus': delivery.status } });
+        if (!recorded.matchedCount) throw new Error('Resend accepted the email, but its result could not be recorded.');
+        console.info(JSON.stringify({ event: 'admin_password_reset_email_accepted', provider: 'resend',
+          status: delivery.status, messageId: delivery.id }));
+      },
+      onPasswordReset: async ({ user }) => {
+        if (!ObjectId.isValid(user.id)) throw new Error('Password reset could not be finalized.');
+        const userId = new ObjectId(user.id), now = new Date();
+        const updated = await db.collection('users').updateOne({
+          _id: userId, role: 'admin', status: 'active', 'passwordResetRequest.status': 'approved',
+        }, {
+          $set: { mustChangePassword: false, updatedAt: now,
+            passwordResetRequest: { status: 'completed', completedAt: now, confirmationEmailStatus: 'pending' } },
+          $inc: { sessionVersion: 1 },
+        });
+        if (!updated.matchedCount) throw new Error('Password reset could not be finalized.');
+        await db.collection('sessions').deleteMany({ userId });
+        await db.collection('member_audit').insertOne({
+          action: 'approved-password-reset', actor: 'password-reset-request', target: userId.toHexString(), at: now,
+        });
+        let confirmationEmailStatus = 'sent';
+        try {
+          const { origin } = authConfiguration();
+          if (!origin) throw new Error('Authentication configuration is incomplete.');
+          const confirmation = await sendPasswordResetConfirmation(
+            user.email,
+            user.name,
+            `${origin}/admin/login`
+          );
+
+          console.info(JSON.stringify({
+            event: 'password_reset_confirmation_accepted',
+            provider: 'resend',
+            status: confirmation.status,
+            messageId: confirmation.id,
+          }));
+        } catch {
+          confirmationEmailStatus = 'failed';
+          console.error(JSON.stringify({ event: 'password_reset_confirmation_email_failure' }));
+        }
+        await db.collection('users').updateOne({
+          _id: userId, 'passwordResetRequest.status': 'completed', 'passwordResetRequest.completedAt': now,
+        }, { $set: { 'passwordResetRequest.confirmationEmailStatus': confirmationEmailStatus } });
+      },
+    },
     plugins: [username({ usernameNormalization: normalizeUserId, usernameValidator: validUserId, immutableUsername: true,
       schema: { user: { fields: { username: 'normalizedUserId', displayUsername: 'userId' } } } })],
     user: { modelName: 'users', additionalFields: {

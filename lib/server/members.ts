@@ -1,5 +1,5 @@
 import 'server-only';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ObjectId, type ClientSession, type Document } from 'mongodb';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { mongoClient, mongoDatabase } from './mongodb';
@@ -45,6 +45,7 @@ export function publicMember(user: Document) {
   return { id: String(user._id), userId: String(user.userId || ''), fullName: String(user.name || ''),
     email: user.email?.endsWith('@members.invalid') ? '' : String(user.email || ''), role: user.role,
     status: user.status, mustChangePassword: Boolean(user.mustChangePassword),
+    passwordResetStatus: user.passwordResetRequest?.status || null,
     createdAt: user.createdAt, lastLoginAt: user.lastLoginAt || null, createdBy: user.createdBy || null };
 }
 type Actor = { id: string; version: number };
@@ -110,11 +111,61 @@ export async function manageMember(actor: Actor, id: string, action: unknown, ne
       const result = await db.collection('accounts').updateOne({ userId, providerId: 'credential' }, { $set: { password, updatedAt: new Date() } }, { session });
       if (!result.matchedCount) throw new HttpError(409, 'Credential account is missing; no password was reset.');
     }
-    await db.collection('users').updateOne({ _id: userId }, { $set: { updatedAt: new Date(), ...(password ? { mustChangePassword: true } : action === 'revoke-sessions' ? {} : { status: action === 'disable' ? 'disabled' : 'active' }) }, $inc: { sessionVersion: 1 } }, { session });
+    await db.collection('users').updateOne({ _id: userId }, {
+      $set: { updatedAt: new Date(), ...(password ? { mustChangePassword: true } : action === 'revoke-sessions' ? {} : { status: action === 'disable' ? 'disabled' : 'active' }) },
+      $inc: { sessionVersion: 1 },
+      ...(password ? { $unset: { passwordResetRequest: '' } } : {}),
+    }, { session });
+    if (password) await db.collection('verification').deleteMany({ value: userId.toHexString(), identifier: /^reset-password:/ }, { session });
     await db.collection('sessions').deleteMany({ userId }, { session });
     await db.collection('member_audit').insertOne({ action, actor: actor.id, target: id, at: new Date() }, { session });
   });
   return { temporaryPassword: newPassword === undefined ? temporaryPassword : undefined };
+}
+export async function claimPasswordResetApproval(actor: Actor, id: string, retry: boolean) {
+  if (!ObjectId.isValid(id)) throw new HttpError(404, 'User not found.');
+  if (new ObjectId(id).toHexString() === actor.id) throw new HttpError(409, 'Ask another administrator to approve your password reset.');
+  const db = await mongoDatabase(), userId = new ObjectId(id), attemptId = randomUUID();
+  return administrative(actor, async session => {
+    const user = await db.collection('users').findOne({ _id: userId, role: 'admin', status: 'active' }, { session });
+    if (!user) throw new HttpError(404, 'Administrator not found.');
+    const resetRequest = user.passwordResetRequest;
+    if (resetRequest?.status === 'approved' && !retry) return { alreadySent: true as const };
+    const expected = retry ? 'email_failed' : 'pending';
+    const previousStatus = resetRequest?.status;
+    if (previousStatus !== expected && !(previousStatus === 'email_failed' && !retry)) {
+      if (resetRequest?.status === 'sending') throw new HttpError(409, 'A reset email is already being processed.');
+      throw new HttpError(409, retry ? 'There is no failed reset email to retry.' : 'There is no pending password reset request to approve.');
+    }
+    const claimed = await db.collection('users').updateOne({ _id: userId, 'passwordResetRequest.status': previousStatus }, {
+      $set: { 'passwordResetRequest.status': 'sending', 'passwordResetRequest.attemptId': attemptId },
+      $unset: {
+        'passwordResetRequest.tokenHash': '', 'passwordResetRequest.approvedAt': '',
+        'passwordResetRequest.emailFailure': '', 'passwordResetRequest.emailDeliveryStatus': '',
+        'passwordResetRequest.emailFailureCategory': '', 'passwordResetRequest.emailFailureStatus': '',
+        'passwordResetRequest.emailFailureProviderError': '', 'passwordResetRequest.emailFailureMessage': '',
+        'passwordResetRequest.resendMessageId': '', 'passwordResetRequest.resendStatus': '',
+      },
+    }, { session });
+    if (!claimed.modifiedCount) throw new HttpError(409, 'The password reset request changed before it could be approved.');
+    await db.collection('member_audit').insertOne({
+      action: retry ? 'retry-password-reset-email' : 'approve-password-reset',
+      actor: actor.id, target: id, at: new Date(),
+    }, { session });
+    return { alreadySent: false as const, attemptId, email: String(user.email), name: String(user.name || user.userId) };
+  });
+}
+export async function finishPasswordResetApproval(id: string, attemptId: string, sent: boolean) {
+  const db = await mongoDatabase(), userId = new ObjectId(id), now = new Date();
+  const result = await db.collection('users').updateOne({
+    _id: userId, 'passwordResetRequest.status': 'sending', 'passwordResetRequest.attemptId': attemptId,
+    ...(sent ? { 'passwordResetRequest.tokenHash': { $type: 'string' }, 'passwordResetRequest.emailDeliveryStatus': 'sent' } : {}),
+  }, {
+    $set: { 'passwordResetRequest.status': sent ? 'approved' : 'email_failed',
+      ...(sent ? { 'passwordResetRequest.approvedAt': now } : { 'passwordResetRequest.emailFailure': 'delivery_failed' }) },
+    $unset: { 'passwordResetRequest.attemptId': '' },
+  });
+  if (!result.matchedCount) throw new HttpError(409, 'The password reset request changed before it could be updated.');
 }
 export async function editMember(actor: Actor, id: string, input: Record<string, unknown>) {
   if (!ObjectId.isValid(id)) throw new HttpError(404, 'User not found.');
@@ -123,7 +174,12 @@ export async function editMember(actor: Actor, id: string, input: Record<string,
     const user = await db.collection('users').findOne({ _id: userId }, { session });
     if (!user) throw new HttpError(404, 'User not found.');
     const data = memberInput({ userId: user.userId, fullName: input.fullName, email: input.email, role: user.role });
-    await db.collection('users').updateOne({ _id: userId }, { $set: { name: data.name, email: data.email, ...(data.email !== user.email ? { emailVerified: false } : {}), updatedAt: new Date() } }, { session });
+    const emailChanged = data.email !== user.email;
+    await db.collection('users').updateOne({ _id: userId }, {
+      $set: { name: data.name, email: data.email, ...(emailChanged ? { emailVerified: false } : {}), updatedAt: new Date() },
+      ...(emailChanged ? { $unset: { passwordResetRequest: '' } } : {}),
+    }, { session });
+    if (emailChanged) await db.collection('verification').deleteMany({ value: userId.toHexString(), identifier: /^reset-password:/ }, { session });
     await db.collection('member_audit').insertOne({ action: 'edit-user', actor: actor.id, target: id, at: new Date() }, { session });
   }); } catch (error) { if ((error as { code?: number }).code === 11000) throw new HttpError(409, 'That email is already in use.'); throw error; }
   return { success: true };
@@ -176,4 +232,27 @@ export async function loginLimit(userId: string, source: string) {
     const consumed = await limits.findOneAndUpdate({ key, count: { $lt: max } }, { $inc: { count: 1 } }, { returnDocument: 'after' });
     if (!consumed) throw new HttpError(429, 'Too many sign-in attempts. Please try again in 15 minutes.');
   }
+}
+
+
+export async function deleteMember(actor: Actor, id: string) {
+  if (!ObjectId.isValid(id)) throw new HttpError(404, 'User not found.');
+  const userId = new ObjectId(id), canonicalId = userId.toHexString();
+  if (canonicalId === actor.id) throw new HttpError(409, 'You cannot delete your own account.');
+  const db = await mongoDatabase();
+  await administrative(actor, async session => {
+    const user = await db.collection('users').findOne({ _id: userId, role: 'admin' }, { session });
+    if (!user) throw new HttpError(404, 'Administrator not found.');
+    if (user.status === 'active' && await db.collection('users').countDocuments({ role: 'admin', status: 'active' }, { session }) <= 1) {
+      throw new HttpError(409, 'The final active administrator cannot be deleted.');
+    }
+    if (user.passwordResetRequest?.status === 'sending') throw new HttpError(409, 'A password reset email is being processed. Try again later.');
+    await db.collection('accounts').deleteMany({ userId: { $in: [userId, canonicalId] } }, { session });
+    await db.collection('sessions').deleteMany({ userId: { $in: [userId, canonicalId] } }, { session });
+    await db.collection('verification').deleteMany({ value: canonicalId, identifier: /^reset-password:/ }, { session });
+    const deleted = await db.collection('users').deleteOne({ _id: userId, role: 'admin' }, { session });
+    if (deleted.deletedCount !== 1) throw new HttpError(409, 'User changed before deletion.');
+    await db.collection('member_audit').insertOne({ action: 'delete-user', actor: actor.id, target: canonicalId, at: new Date() }, { session });
+  });
+  return { success: true };
 }

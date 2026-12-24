@@ -57,12 +57,50 @@ export function assessPassword(password: unknown, context: PasswordContext = {})
 }
 export function passwordProblem(password: unknown, context: PasswordContext = {}) { return assessPassword(password, context).problem; }
 
-export function generatePassword(context: PasswordContext = {}) {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    // 192 random bits, unbiased hex encoding; Web Crypto also works on Node 22.
-    const value = Array.from(crypto.getRandomValues(new Uint8Array(24)), byte => byte.toString(16).padStart(2, '0')).join('');
+
+export function generatePassword(
+  context: PasswordContext = {}
+) {
+  const characters =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%&*?';
+
+  const passwordLength = 12;
+  const limit = 256 - (256 % characters.length);
+
+  for (let attempt = 0; attempt < 100; attempt++) {
+    let value = '';
+
+    while (value.length < passwordLength) {
+      const bytes = crypto.getRandomValues(
+        new Uint8Array(24)
+      );
+
+      for (const byte of bytes) {
+        if (byte >= limit) continue;
+
+        value += characters[byte % characters.length];
+
+        if (value.length === passwordLength) break;
+      }
+    }
+
+    if (
+      !/[A-Z]/.test(value) ||
+      !/[a-z]/.test(value) ||
+      !/[0-9]/.test(value) ||
+      !/[!@#$%&*?]/.test(value)
+    ) {
+      continue;
+    }
+
     const result = assessPassword(value, context);
-    if (result.valid && result.score === 4) return value;
+
+    if (result.valid && result.score === 4) {
+      return value;
+    }
   }
-  throw Error('Unable to generate a strong password. Please try Generate again.');
+
+  throw Error(
+    'Unable to generate a strong password. Please try Generate again.'
+  );
 }

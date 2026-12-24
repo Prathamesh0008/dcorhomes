@@ -1,7 +1,6 @@
 import Image from "next/image";
-import { Logout } from "@/components/account/AccountActions";
 
-export default function AdminHeader({ signedIn }: { signedIn: boolean }) {
+export default function AdminHeader() {
   return (
     <header className="flex min-h-[100px] items-center justify-between gap-3 border-b border-white/15 bg-[#1C352C] px-[18px] py-3 text-white sm:px-9 lg:px-[50px]">
       <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
@@ -18,7 +17,6 @@ export default function AdminHeader({ signedIn }: { signedIn: boolean }) {
           Admin Portal
         </p>
       </div>
-      {signedIn && <Logout />}
     </header>
   );
 }

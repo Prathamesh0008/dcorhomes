@@ -1,3 +1,4 @@
+// lib\server\enquiry-email-configuration.ts
 import 'server-only';
 export const enquiryRecipient = 'sales@dcorhome.com';
 export function cleanEmailSetting(value: string | undefined) {

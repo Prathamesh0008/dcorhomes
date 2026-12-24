@@ -30,6 +30,7 @@
     "check:visualizer": "node scripts/visualizer-library-check.cjs",
     "check:enquiries": "node scripts/enquiry-and-storage-check.cjs",
     "test:enquiries": "node scripts/enquiry-management-check.cjs",
+    "test:password-reset": "node scripts/password-reset-check.cjs",
     "email:config": "node scripts/enquiry-config-check.cjs",
     "check:build-boundaries": "node scripts/build-boundary-check.cjs",
     "check": "npm run check:content && node scripts/preservation-workflow-check.cjs && npm run check:visualizer && npm run check:enquiries",

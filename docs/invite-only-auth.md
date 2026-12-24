@@ -1,6 +1,6 @@
 # Invite-only Dcorhome members
 
-The application extends the installed Better Auth 1.7.12 with its MongoDB adapter and Username plugin. Public registration, email login, email password resets, account linking and other unneeded auth HTTP endpoints are denied by an explicit allowlist. `/signup` redirects to `/login`. There is no first-admin HTTP endpoint.
+The application extends the installed Better Auth 1.7.12 with its MongoDB adapter and Username plugin. Public registration, email login, direct Better Auth reset endpoints, account linking and other unneeded auth HTTP endpoints are denied by an explicit allowlist. `/signup` redirects to `/login`. There is no first-admin HTTP endpoint. The dedicated `/forgot-password` form can create an eligibility-neutral request for an active admin account; the registered email receives a reset link only after an administrator approves it in User Management. Better Auth issues a single-use token with a 30-minute expiry, and the reset API checks both that token and the server-side approved request state. Completion consumes the token, revokes sessions and sends a confirmation email.
 
 ## Local configuration and first administrator
 
@@ -34,7 +34,7 @@ The final email argument is optional. Bootstrap checks for any existing admin be
 4. Create the user and privately hand over the generated temporary password. It is returned once to the administrator's protected response and held only in component memory until dismissed/navigation. It is not persisted in plaintext, logged or emailed. If lost, reset it.
 5. First login redirects to `/account/change-password`. Private account APIs stay unavailable until password setup completes. Password changes verify the current/temporary password and revoke all sessions, including the current one; the browser verifies the new credentials to establish a fresh session and continues to the account. If that new sign-in fails, it returns to Login; other sessions remain revoked.
 
-**Reset password** generates another one-time temporary password, increments the version, revokes sessions and requires a new password. **Disable** rejects future logins and immediately makes existing sessions fail server authorization. **Enable** permits login again but does not revive earlier sessions. Concurrent admin operations serialize through a transactional control document. The final active admin cannot be disabled. Roles cannot be edited through user/client profile requests. The old shared `ADMIN_PASSWORD` endpoint no longer grants administrative access; catalogue administration uses the same approved member/admin authorization.
+**Approve password reset** sends the registered email a one-time Better Auth reset link; repeated approvals do not send another email. A failed delivery is shown in User Management and can be retried. The user must confirm a new password at `/reset-password`; the server accepts it only while the matching request is approved. The token and permission are consumed, all sessions are revoked, and a confirmation email is sent. **Change Password** remains available to administrators as a direct, temporary-password reset and invalidates outstanding reset links. **Disable** rejects future logins and immediately makes existing sessions fail server authorization. **Enable** permits login again but does not revive earlier sessions. Concurrent admin operations serialize through a transactional control document. The final active admin cannot be disabled. Roles cannot be edited through user/client profile requests. The old shared `ADMIN_PASSWORD` endpoint no longer grants administrative access; catalogue administration uses the same approved member/admin authorization.
 
 The account page displays member identity, existing account-owned manual designs and enquiries. Device/guest designs remain separate; no implicit account migration occurs. Existing saved-fabric/manual-design APIs derive ownership from the server session and do not accept an owner supplied by the client.
 
@@ -44,7 +44,7 @@ All collections are in the selected existing MongoDB database:
 
 | Collection | Purpose / indexes |
 | --- | --- |
-| `users` | Internal ObjectId; visible `userId`; unique `normalizedUserId` and email indexes (partial for existing documents); name, role, status, mustChangePassword, sessionVersion, timestamps, createdBy |
+| `users` | Internal ObjectId; visible `userId`; unique `normalizedUserId` and email indexes (partial for existing documents); name, role, status, mustChangePassword, sessionVersion, timestamps, createdBy; request-only password-reset state and token hash |
 | `accounts` | Better Auth credential hash in `password`; unique `(userId, providerId)`; internal user reference. Password hashes are deliberately stored in the library's credential record, not duplicated in users. |
 | `sessions` | Better Auth database sessions; unique token; TTL on expiresAt; per-session version. Cookies HttpOnly/SameSite, Secure in production; no browser token storage or cookie-cache authorization. |
 | `verification`, `rateLimit` | Better Auth adapter-managed infrastructure; built-in database limiter |
@@ -59,6 +59,7 @@ The existing Better Auth scrypt hashing is reused (random salt, N=16384/r=16/p=1
 ```powershell
 npm.cmd run auth:check
 npm.cmd run lint
+npm.cmd run test:password-reset
 npm.cmd run build
 ```
 
