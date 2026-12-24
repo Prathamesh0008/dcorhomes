@@ -270,6 +270,73 @@ export async function sendPasswordResetEmail(
   );
 }
 
+export async function sendMemberInvitationEmail(
+  email: string,
+  name: string,
+  userId: string,
+  setupUrl: string,
+  loginUrl: string,
+  idempotencyKey: string
+) {
+  return sendEmail(
+    email,
+    'Welcome to DcorHome - Set Up Your Account',
+    emailTemplate(`
+      <h2>Welcome to DcorHome</h2>
+
+      <p>Hello ${escapeHtml(name)},</p>
+
+      <p>
+        Your DcorHome account is ready. We are pleased to welcome you
+        to the team.
+      </p>
+
+      <p><strong>Login ID:</strong> ${escapeHtml(userId)}</p>
+      <p><strong>Registered email:</strong> ${escapeHtml(email)}</p>
+
+      <p>
+        Use the secure link below to choose your password and activate
+        your sign-in credentials.
+      </p>
+
+      <div style="text-align:center;margin:30px 0;">
+        <a
+          href="${escapeHtml(setupUrl)}"
+          style="
+            display:inline-block;
+            background:#244536;
+            color:#ffffff;
+            padding:14px 28px;
+            border-radius:8px;
+            text-decoration:none;
+          "
+        >
+          Set Up Your Password
+        </a>
+      </div>
+
+      <p>
+        This single-use link expires in 30 minutes. If it expires before
+        you use it, contact your administrator to request another invitation.
+      </p>
+
+      <p>
+        Once your password is set, sign in with your Login ID at
+        <a href="${escapeHtml(loginUrl)}" style="color:#244536;">DcorHome</a>.
+      </p>
+
+      <p>If you were not expecting this invitation, please contact your administrator.</p>
+
+      <p>Regards,<br>DcorHome Team</p>
+    `),
+    idempotencyKey,
+    [
+      setupUrl,
+      new URL(setupUrl).searchParams.get('token') || '',
+    ]
+  );
+}
+
 // Send confirmation after successful password reset.
 export async function sendPasswordResetConfirmation(
   email: string,

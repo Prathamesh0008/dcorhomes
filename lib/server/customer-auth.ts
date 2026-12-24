@@ -6,9 +6,9 @@ import { APIError } from 'better-auth/api';
 import { ObjectId } from 'mongodb';
 import { createHash } from 'node:crypto';
 import { mongoDatabase } from './mongodb';
-import { authConfiguration, authConfigurationIssues } from './auth-configuration';
+import { authConfiguration, authConfigurationIssues, emailLinkOrigin } from './auth-configuration';
 import { activeSession, normalizeUserId, validUserId } from './member-policy';
-import { EmailDeliveryError, sendPasswordResetConfirmation, sendPasswordResetEmail } from '../send-email';
+import { EmailDeliveryError, sendMemberInvitationEmail, sendPasswordResetConfirmation, sendPasswordResetEmail } from '../send-email';
 import { AsyncLocalStorage } from 'node:async_hooks';
 const credentialAttempt = new AsyncLocalStorage<{ id: string; version: number } | null>();
 export async function runMemberLogin<T>(userId: string, action: () => Promise<T>) {
@@ -46,6 +46,61 @@ logger: {
 
         if (!ObjectId.isValid(user.id)) throw new Error('Reset approval is unavailable.');
         const userId = new ObjectId(user.id), tokenHash = createHash('sha256').update(token).digest('hex');
+     const invitation = await db.collection('users').findOne({
+       _id: userId, role: 'admin', status: 'active', 'invitation.status': 'sending',
+     }, { projection: { name: 1, userId: 1, email: 1, 'invitation.attemptId': 1 } });
+     if (invitation) {
+       const attemptId = invitation.invitation?.attemptId;
+       if (typeof attemptId !== 'string') throw new Error('Invitation is unavailable.');
+       const marked = await db.collection('users').updateOne({
+         _id: userId, 'invitation.status': 'sending', 'invitation.attemptId': attemptId,
+       }, { $set: { 'invitation.tokenHash': tokenHash } });
+       if (!marked.matchedCount) throw new Error('Invitation is unavailable.');
+       const origin = emailLinkOrigin();
+       let delivery: { id: string; status: number };
+       try {
+         delivery = await sendMemberInvitationEmail(
+           String(invitation.email),
+           String(invitation.name || invitation.userId),
+           String(invitation.userId),
+           `${origin}/reset-password?token=${encodeURIComponent(token)}`,
+           `${origin}/admin/login`,
+           `dcorhome-user-invitation-${attemptId}`
+         );
+       } catch (error) {
+         const failure = error instanceof EmailDeliveryError
+           ? { category: error.category, status: error.httpStatus, providerError: error.providerError, message: error.message }
+           : { category: 'email_callback_failure', status: null, providerError: 'unknown', message: 'Invitation email could not be sent.' };
+         await db.collection('users').updateOne({
+           _id: userId, 'invitation.status': 'sending', 'invitation.attemptId': attemptId,
+           'invitation.tokenHash': tokenHash,
+         }, { $set: { 'invitation.emailDeliveryStatus': 'failed',
+           'invitation.emailFailureCategory': failure.category,
+           'invitation.emailFailureStatus': failure.status,
+           'invitation.emailFailureProviderError': failure.providerError,
+           'invitation.emailFailureMessage': failure.message } });
+         console.error(JSON.stringify({
+           event: 'admin_user_invitation_email_failure',
+           category: failure.category,
+           status: failure.status,
+           providerError: failure.providerError,
+         }));
+         return;
+       }
+       const recorded = await db.collection('users').updateOne({
+         _id: userId, 'invitation.status': 'sending', 'invitation.attemptId': attemptId,
+         'invitation.tokenHash': tokenHash,
+       }, { $set: { 'invitation.emailDeliveryStatus': 'sent',
+         'invitation.resendMessageId': delivery.id, 'invitation.resendStatus': delivery.status } });
+       if (!recorded.matchedCount) throw new Error('Invitation acceptance could not be recorded.');
+       console.info(JSON.stringify({
+         event: 'admin_user_invitation_email_accepted',
+         provider: 'resend',
+         status: delivery.status,
+         messageId: delivery.id,
+       }));
+       return;
+     }
         const marked = await db.collection('users').updateOne({
           _id: userId, role: 'admin', status: 'active', 'passwordResetRequest.status': 'sending',
         }, { $set: { 'passwordResetRequest.tokenHash': tokenHash } });
@@ -53,8 +108,7 @@ logger: {
         const request = await db.collection('users').findOne({ _id: userId }, { projection: { 'passwordResetRequest.attemptId': 1 } });
         const attemptId = request?.passwordResetRequest?.attemptId;
         if (typeof attemptId !== 'string') throw new Error('Reset approval is unavailable.');
-        const { origin } = authConfiguration();
-        if (!origin) throw new Error('Reset approval is unavailable.');
+        const origin = emailLinkOrigin();
         let delivery: { id: string; status: number };
         try {
           delivery = await sendPasswordResetEmail(user.email, user.name, `${origin}/reset-password?token=${encodeURIComponent(token)}`,
@@ -86,22 +140,44 @@ logger: {
       onPasswordReset: async ({ user }) => {
         if (!ObjectId.isValid(user.id)) throw new Error('Password reset could not be finalized.');
         const userId = new ObjectId(user.id), now = new Date();
+        const existing = await db.collection('users').findOne({
+          _id: userId, role: 'admin', status: 'active',
+        }, { projection: { 'invitation.status': 1 } });
+        const completingInvitation = existing?.invitation?.status === 'sent';
         const updated = await db.collection('users').updateOne({
-          _id: userId, role: 'admin', status: 'active', 'passwordResetRequest.status': 'approved',
+          _id: userId, role: 'admin', status: 'active',
+          $or: [
+            { 'passwordResetRequest.status': 'approved' },
+            { 'invitation.status': 'sent' },
+          ],
         }, {
-          $set: { mustChangePassword: false, updatedAt: now,
-            passwordResetRequest: { status: 'completed', completedAt: now, confirmationEmailStatus: 'pending' } },
+          $set: {
+            mustChangePassword: false,
+            updatedAt: now,
+            ...(completingInvitation ? {
+              'invitation.status': 'completed',
+              'invitation.completedAt': now,
+            } : {}),
+            ...(!completingInvitation ? {
+              passwordResetRequest: { status: 'completed', completedAt: now, confirmationEmailStatus: 'pending' },
+            } : {}),
+          },
+          ...(completingInvitation ? { $unset: { 'invitation.tokenHash': '' } } : {}),
           $inc: { sessionVersion: 1 },
         });
         if (!updated.matchedCount) throw new Error('Password reset could not be finalized.');
         await db.collection('sessions').deleteMany({ userId });
         await db.collection('member_audit').insertOne({
-          action: 'approved-password-reset', actor: 'password-reset-request', target: userId.toHexString(), at: now,
+          action: completingInvitation ? 'complete-user-invitation' : 'approved-password-reset',
+          actor: completingInvitation ? 'member-invitation' : 'password-reset-request',
+          target: userId.toHexString(), at: now,
         });
+        if (completingInvitation) {
+          return;
+        }
         let confirmationEmailStatus = 'sent';
         try {
-          const { origin } = authConfiguration();
-          if (!origin) throw new Error('Authentication configuration is incomplete.');
+          const origin = emailLinkOrigin();
           const confirmation = await sendPasswordResetConfirmation(
             user.email,
             user.name,

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { memberJson, manageMember, editMember, requireMemberAdmin, deleteMember } from '@/lib/server/members';
-import { failure, privateHeaders } from '@/lib/server/security';
+import { failure, HttpError, privateHeaders } from '@/lib/server/security';
 import { approveMemberPasswordReset } from '@/lib/server/member-password-reset';
+import { sendMemberInvitation } from '@/lib/server/member-invitation';
 export const runtime = 'nodejs';
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
@@ -14,6 +15,11 @@ export async function PATCH(request: NextRequest, context: { params: Promise<{ i
     if (input.action === 'approve-password-reset' || input.action === 'retry-password-reset') {
       const result = await approveMemberPasswordReset(actor, id, input.action === 'retry-password-reset');
       console.info(JSON.stringify({ event: 'admin_password_reset_approval', ...result }));
+      return NextResponse.json(result, { headers: privateHeaders });
+    }
+    if (input.action === 'retry-user-invitation') {
+      const result = await sendMemberInvitation(actor, id, true);
+      if (result.emailStatus === 'failed') throw new HttpError(503, 'Invitation email was not accepted. Retry from the Admin Panel.');
       return NextResponse.json(result, { headers: privateHeaders });
     }
     if (input.action === 'edit') return NextResponse.json(await editMember(actor, id, input), { headers: privateHeaders });

@@ -20,6 +20,7 @@ let stage = 'setup';
     MONGODB_URI: repl.getUri(),
     MONGODB_DB: 'password_reset_check',
     SITE_URL: base,
+    BETTER_AUTH_URL: base,
     BETTER_AUTH_SECRET: crypto.randomBytes(32).toString('hex'),
     RESEND_API_KEY: 're_test_password_reset',
     RESEND_FROM_EMAIL: 'sales@dcorhome.com',
@@ -44,12 +45,15 @@ let stage = 'setup';
   client = await mongoClient();
   const db = await mongoDatabase();
   const { provisionMember } = require('../lib/server/members.ts');
+  const { emailLinkOrigin } = require('../lib/server/auth-configuration.ts');
   const { requestMemberPasswordReset, approveMemberPasswordReset, completeMemberPasswordReset } = require('../lib/server/member-password-reset.ts');
+  const { sendMemberInvitation } = require('../lib/server/member-invitation.ts');
   const ownerPassword = crypto.randomBytes(24).toString('base64url');
   const owner = await provisionMember(null, {
     userId: 'reset-owner', fullName: 'Reset Owner', email: 'owner@example.test',
   }, ownerPassword);
   const actor = { id: owner.id, version: 1 };
+  assert.equal(emailLinkOrigin(), 'https://www.dcorhome.com');
   const target = await provisionMember(actor, {
     userId: 'reset-member', fullName: 'Reset Member', email: 'member@example.test',
   });
@@ -83,6 +87,7 @@ let stage = 'setup';
   assert.equal(email.to[0], 'member@example.test');
   assert.match(email.subject, /Password Reset Approved/);
   const resetUrl = new URL(email.html.match(/href="([^"]+)"/)[1].replace(/&amp;/g, '&'));
+  assert.equal(resetUrl.origin, 'https://www.dcorhome.com');
   assert.equal(resetUrl.pathname, '/reset-password');
   const token = resetUrl.searchParams.get('token');
   assert.ok(token);
@@ -106,6 +111,7 @@ let stage = 'setup';
   assert.deepEqual(await completeMemberPasswordReset(token, password), { confirmationEmailSent: true });
   assert.equal(acceptedEmails.length, 2);
   assert.match(acceptedEmails[1].subject, /Password Reset Successful/);
+  assert.match(acceptedEmails[1].html, /href="https:\/\/www\.dcorhome\.com\/admin\/login"/);
   assert.equal(await db.collection('sessions').countDocuments({ userId: member._id }), 0);
   member = await db.collection('users').findOne({ _id: member._id });
   assert.equal(member.passwordResetRequest.status, 'completed');
@@ -115,7 +121,48 @@ let stage = 'setup';
   stage = 'single use';
   await assert.rejects(completeMemberPasswordReset(token, 'another secure password 2026'), error => error.status === 400);
 
-  console.log('PASS: approval-only enforcement, sender and reset template, 30-minute Better Auth token, failed-email retry, duplicate approval suppression, single use, confirmation email and session revocation.');
+  stage = 'invitation delivery and retry';
+  const invited = await provisionMember(actor, {
+    userId: 'invite-member', fullName: 'Invited Member', email: 'invite@example.test',
+  });
+  assert.equal(invited.temporaryPassword, undefined);
+  failNextEmail = true;
+  assert.deepEqual(await sendMemberInvitation(actor, invited.id, false), { emailStatus: 'failed' });
+  let invitationUser = await db.collection('users').findOne({ _id: new ObjectId(invited.id) });
+  assert.equal(invitationUser.invitation.status, 'email_failed');
+  assert.equal(invitationUser.mustChangePassword, true);
+  assert.deepEqual(await sendMemberInvitation(actor, invited.id, true), {
+    emailStatus: 'sent', provider: 'resend', providerStatus: 200, messageId: 'fixture-email-3',
+  });
+  assert.deepEqual(await sendMemberInvitation(actor, invited.id, true), { emailStatus: 'already-sent' });
+  assert.equal(acceptedEmails.length, 3);
+  const invitationEmail = acceptedEmails[2];
+  assert.equal(invitationEmail.from, 'DcorHome <sales@dcorhome.com>');
+  assert.equal(invitationEmail.to[0], 'invite@example.test');
+  assert.match(invitationEmail.subject, /Welcome to DcorHome/);
+  assert.match(invitationEmail.html, /Invited Member/);
+  assert.match(invitationEmail.html, /invite-member/);
+  assert.match(invitationEmail.html, /invite@example\.test/);
+  assert.match(invitationEmail.html, /href="https:\/\/www\.dcorhome\.com\/admin\/login"/);
+  const setupUrl = new URL(invitationEmail.html.match(/href="([^"]+)"/)[1].replace(/&amp;/g, '&'));
+  assert.equal(setupUrl.origin, 'https://www.dcorhome.com');
+  assert.equal(setupUrl.pathname, '/reset-password');
+  const setupToken = setupUrl.searchParams.get('token');
+  assert.ok(setupToken);
+  const setupVerification = await db.collection('verification').findOne({ identifier: `reset-password:${setupToken}` });
+  assert.ok(setupVerification);
+  assert.ok(setupVerification.expiresAt.getTime() <= Date.now() + 30 * 60 * 1000);
+  assert.ok(setupVerification.expiresAt.getTime() > Date.now() + 29 * 60 * 1000);
+
+  stage = 'single-use invitation setup';
+  const setupPassword = crypto.randomBytes(24).toString('base64url');
+  await completeMemberPasswordReset(setupToken, setupPassword);
+  invitationUser = await db.collection('users').findOne({ _id: new ObjectId(invited.id) });
+  assert.equal(invitationUser.invitation.status, 'completed');
+  assert.equal(invitationUser.mustChangePassword, false);
+  await assert.rejects(completeMemberPasswordReset(setupToken, 'another secure password 2026'), error => error.status === 400);
+
+  console.log('PASS: approved reset and invitation email delivery, single-use setup links, 30-minute expiry, failure retry, duplicate suppression, password updates and session revocation.');
 })().catch(error => {
   console.error(`FAIL during ${stage}: ${error.message}`);
   process.exitCode = 1;

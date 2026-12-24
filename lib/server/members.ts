@@ -45,6 +45,7 @@ export function publicMember(user: Document) {
   return { id: String(user._id), userId: String(user.userId || ''), fullName: String(user.name || ''),
     email: user.email?.endsWith('@members.invalid') ? '' : String(user.email || ''), role: user.role,
     status: user.status, mustChangePassword: Boolean(user.mustChangePassword),
+    invitationStatus: user.invitation?.status || null,
     passwordResetStatus: user.passwordResetRequest?.status || null,
     createdAt: user.createdAt, lastLoginAt: user.lastLoginAt || null, createdBy: user.createdBy || null };
 }
@@ -84,13 +85,14 @@ export async function provisionMember(actor: Actor | null, input: Record<string,
         // Better Auth requires a real internal contact email; it is not the login identifier.
         email: data.email, emailVerified: false,
         role: actor ? data.role : 'admin', status: 'active', mustChangePassword: Boolean(actor), sessionVersion: 1,
+        ...(actor ? { invitation: { status: 'pending' } } : {}),
         createdAt: now, updatedAt: now, createdBy: actor?.id || 'local-bootstrap' };
       await db.collection('users').insertOne(user, { session });
       await db.collection('accounts').insertOne({ _id: new ObjectId(), userId: id, accountId: id.toHexString(), providerId: 'credential', password: hash, createdAt: now, updatedAt: now }, { session });
       await db.collection('member_audit').insertOne({ action: actor ? 'create-user' : 'bootstrap-admin', actor: actor?.id || 'local-bootstrap', target: id.toHexString(), at: now }, { session });
     });
   } catch (error) { if ((error as { code?: number }).code === 11000) throw new HttpError(409, 'That User ID or email is already in use.'); throw error; }
-  return { id: id.toHexString(), temporaryPassword: actor ? password : undefined };
+  return { id: id.toHexString() };
 }
 export async function manageMember(actor: Actor, id: string, action: unknown, newPassword?: unknown) {
   if (!ObjectId.isValid(id)) throw new HttpError(404, 'User not found.');
@@ -166,6 +168,54 @@ export async function finishPasswordResetApproval(id: string, attemptId: string,
     $unset: { 'passwordResetRequest.attemptId': '' },
   });
   if (!result.matchedCount) throw new HttpError(409, 'The password reset request changed before it could be updated.');
+}
+export async function claimMemberInvitation(actor: Actor, id: string, retry: boolean) {
+  if (!ObjectId.isValid(id)) throw new HttpError(404, 'User not found.');
+  const db = await mongoDatabase(), userId = new ObjectId(id), attemptId = randomUUID();
+  return administrative(actor, async session => {
+    const user = await db.collection('users').findOne({ _id: userId, role: 'admin', status: 'active' }, { session });
+    if (!user) throw new HttpError(404, 'Administrator not found.');
+    const invitation = user.invitation;
+    if (invitation?.status === 'sent' || invitation?.status === 'completed') return { alreadySent: true as const };
+    const expected = retry ? 'email_failed' : 'pending';
+    if (invitation?.status !== expected) {
+      if (invitation?.status === 'sending') throw new HttpError(409, 'An invitation email is already being processed.');
+      throw new HttpError(409, retry ? 'There is no failed invitation email to retry.' : 'This invitation has already been processed.');
+    }
+    const claimed = await db.collection('users').updateOne({ _id: userId, 'invitation.status': expected }, {
+      $set: { 'invitation.status': 'sending', 'invitation.attemptId': attemptId },
+      $unset: {
+        'invitation.tokenHash': '', 'invitation.emailDeliveryStatus': '',
+        'invitation.emailFailureCategory': '', 'invitation.emailFailureStatus': '',
+        'invitation.emailFailureProviderError': '', 'invitation.emailFailureMessage': '',
+        'invitation.resendMessageId': '', 'invitation.resendStatus': '',
+      },
+    }, { session });
+    if (!claimed.modifiedCount) throw new HttpError(409, 'The invitation changed before it could be sent.');
+    await db.collection('member_audit').insertOne({
+      action: retry ? 'retry-user-invitation' : 'send-user-invitation',
+      actor: actor.id, target: id, at: new Date(),
+    }, { session });
+    return {
+      alreadySent: false as const, attemptId, email: String(user.email),
+      name: String(user.name || user.userId), userId: String(user.userId),
+    };
+  });
+}
+export async function finishMemberInvitation(id: string, attemptId: string, sent: boolean, failureCategory?: string) {
+  const db = await mongoDatabase(), userId = new ObjectId(id), now = new Date();
+  const result = await db.collection('users').updateOne({
+    _id: userId, 'invitation.status': 'sending', 'invitation.attemptId': attemptId,
+    ...(sent ? { 'invitation.tokenHash': { $type: 'string' }, 'invitation.emailDeliveryStatus': 'sent' } : {}),
+  }, {
+    $set: { 'invitation.status': sent ? 'sent' : 'email_failed',
+      ...(sent ? { 'invitation.sentAt': now, 'invitation.emailDeliveryStatus': 'sent' } : {
+        'invitation.emailDeliveryStatus': 'failed',
+        ...(failureCategory ? { 'invitation.emailFailureCategory': failureCategory } : {}),
+      }) },
+    $unset: { 'invitation.attemptId': '', ...(!sent ? { 'invitation.tokenHash': '' } : {}) },
+  });
+  if (!result.matchedCount) throw new HttpError(409, 'The invitation changed before its delivery status could be updated.');
 }
 export async function editMember(actor: Actor, id: string, input: Record<string, unknown>) {
   if (!ObjectId.isValid(id)) throw new HttpError(404, 'User not found.');
