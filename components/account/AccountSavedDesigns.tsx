@@ -1,37 +1,38 @@
-import Link from 'next/link';
+﻿import Link from 'next/link';
+import { ArrowUpRight, Bookmark } from 'lucide-react';
 import { DesignImage } from '@/components/design-catalogue/controls';
 import { catalogueImage } from '@/lib/design-catalogue';
-import { listManualCurtainDesigns } from '@/lib/server/design-catalogue';
-import { logDatabaseFailure } from '@/lib/server/database-diagnostics';
 
-export default async function AccountSavedDesigns({ owner }: { owner: string }) {
-  const designs = await listManualCurtainDesigns(owner).catch(error => {
-    logDatabaseFailure('account_manual_designs', error);
-    return null;
-  });
+type Design = { id: string; name: string };
+
+export default function AccountSavedDesigns({ designs }: { designs: Design[] | null }) {
+  if (!designs?.length) {
+    return (
+      <div className="rounded-xl border border-[#E8DFD2] bg-[#FFFDFA] p-6 text-center">
+        <Bookmark size={23} strokeWidth={1.5}/>
+        <p role="status" className="mb-0 mt-3 text-sm">
+          {designs ? 'No curtain designs saved to this account yet.' : 'Unable to load your designs. Please try again later.'}
+        </p>
+      </div>
+    );
+  }
 
   return (
-    <section aria-labelledby="saved-designs">
-      <h2 id="saved-designs" className="mb-6 text-2xl font-medium">Your manual curtain designs</h2>
-      {!designs ? (
-        <p role="status">Your designs could not be loaded. Please try again later.</p>
-      ) : !designs.length ? (
-        <p>You haven’t saved any manual curtain designs to this account yet.</p>
-      ) : (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {designs.map(({ id, name }) => (
-            <Link key={id} href={'/studio?catalogue=' + encodeURIComponent(id)} prefetch={false}
-              className="group min-w-0">
-              <div className="relative grid aspect-[4/3] place-items-center overflow-hidden rounded-lg bg-cream">
-                <span aria-hidden="true" className="text-sm text-muted">Preview unavailable</span>
-                <DesignImage src={catalogueImage(id, true)} alt=""
-                  className="absolute inset-0 h-full w-full bg-cream object-contain"/>
-              </div>
-              <h3 className="mb-0 mt-3 break-words text-base font-medium group-hover:underline">{name}</h3>
-            </Link>
-          ))}
-        </div>
-      )}
+    <section aria-label="Saved curtain designs" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {designs.map(({ id, name }) => (
+        <Link key={id} href={'/studio?catalogue=' + encodeURIComponent(id)} prefetch={false}
+          className="group min-w-0 overflow-hidden rounded-xl border border-[#E8DFD2] bg-[#FFFDFA] transition-colors hover:border-[#B49A70]">
+          <div className="relative grid aspect-[4/3] place-items-center overflow-hidden bg-[#E8DFD2]">
+            <span aria-hidden="true" className="text-sm">Preview unavailable</span>
+            <DesignImage src={catalogueImage(id, true)} alt=""
+              className="absolute inset-0 h-full w-full bg-[#F8F5EF] object-cover motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-105"/>
+          </div>
+          <div className="flex items-center justify-between gap-2 px-4 py-3">
+            <h2 className="m-0 min-w-0 break-words text-base font-medium">{name}</h2>
+            <ArrowUpRight size={18} className="text-[#887045]"/>
+          </div>
+        </Link>
+      ))}
     </section>
   );
 }

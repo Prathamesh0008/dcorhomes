@@ -1,18 +1,14 @@
 import { ChevronDown, Mail } from 'lucide-react';
 import { enquiryStatusLabels } from '@/lib/enquiries';
-import { customerEnquiries } from '@/lib/server/enquiry-store';
-import { logDatabaseFailure } from '@/lib/server/database-diagnostics';
+import type { customerEnquiries } from '@/lib/server/enquiry-store';
 
-export default async function AccountEnquiries({ userId }: { userId: string }) {
-  const enquiries = await customerEnquiries(userId).catch(error => {
-    logDatabaseFailure('account_enquiries', error);
-    return null;
-  });
+type Enquiries = Awaited<ReturnType<typeof customerEnquiries>>;
 
+export default function AccountEnquiries({ enquiries }: { enquiries: Enquiries | null }) {
   if (!enquiries?.length) {
     return (
-      <div className="rounded-xl border border-[#E9E1D6] bg-[#F8F5EF] px-6 py-10 text-center">
-        <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-[#E8DFD2]">
+      <div className="rounded-xl border border-[#E9E1D6] bg-[#FFFDFA] px-6 py-6 text-center">
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#E8DFD2]">
           <Mail size={30} className="text-[#806A49]" />
         </div>
         <p role="status" className="m-0 text-sm leading-relaxed text-[#746D62]">
@@ -36,7 +32,7 @@ export default async function AccountEnquiries({ userId }: { userId: string }) {
           ['Room', data.room], ['Measurements', data.measurements], ['Message', data.message],
         ];
         return (
-          <article key={id} className="min-w-0 rounded-xl border border-[#E9E1D6] bg-[#F8F5EF] p-5 text-sm [overflow-wrap:anywhere]">
+          <article key={id} className="min-w-0 rounded-xl border border-[#E9E1D6] bg-[#FFFDFA] px-5 pt-4 pb-1 text-sm [overflow-wrap:anywhere]">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="mb-2 text-lg font-semibold text-[#244536]">{String(product || 'Product not specified')}</h3>
@@ -47,7 +43,7 @@ export default async function AccountEnquiries({ userId }: { userId: string }) {
               </div>
               <span className="rounded-full bg-[#E5ECE2] px-4 py-1.5 font-medium text-[#244536]">{enquiryStatusLabels[status]}</span>
             </div>
-            <details className="group mt-2">
+            <details className="group [&[open]]:pb-4">
               <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-2 font-semibold text-[#244536] hover:underline [&::-webkit-details-marker]:hidden">
                 <span className="group-open:hidden">View Details</span>
                 <span className="hidden group-open:inline">Hide Details</span>
