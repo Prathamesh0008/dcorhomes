@@ -12,6 +12,7 @@ import { enquiryStatuses, type EnquiryStatus, type EnquiryData, type EmailState,
 const kind = 'customer-enquiry';
 type History = { action: string; actor: string; at: Date; from?: EnquiryStatus; to?: EnquiryStatus; note?: string };
 export type EnquiryRecord = {
+  userId?: string;
   _id: ObjectId; kind: typeof kind; id: string; reference: string; requestKey: string; fingerprint: string;
   data: EnquiryData; status: EnquiryStatus; createdAt: Date; updatedAt: Date; revision: number; note: string; history: History[];
   notification: { state: EmailState; attempts: number; updatedAt: Date; failure?: string; providerId?: string;
@@ -30,6 +31,8 @@ export async function enquiriesCollection() {
       { key: { reference: 1 }, name: 'customer_enquiry_reference', unique: true, partialFilterExpression: { kind } },
       { key: { kind: 1, status: 1, createdAt: -1, _id: -1 }, name: 'customer_enquiry_status_date' },
       { key: { kind: 1, createdAt: -1, _id: -1 }, name: 'customer_enquiry_date' },
+      { key: { kind: 1, userId: 1, createdAt: -1, _id: -1 }, name: 'customer_enquiry_user_date',
+        partialFilterExpression: { kind, userId: { $exists: true } } },
       { key: { kind: 1, 'notification.providerId': 1 }, name: 'customer_enquiry_email' },
       { key: { 'customerAcceptance.providerId': 1 }, name: 'customer_acceptance_provider', sparse: true },
       { key: { 'customerAcceptance.key': 1 }, name: 'customer_acceptance_attempt', sparse: true },
@@ -53,11 +56,12 @@ export function enquiryRequestKey(value: unknown) {
   if (typeof value !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)) throw new HttpError(400, 'Reopen the enquiry form and try again with a valid submission reference.');
   return value.toLowerCase();
 }
-export async function storeEnquiry(requestKey: string, data: EnquiryData) {
+export async function storeEnquiry(requestKey: string, data: EnquiryData, userId?: string) {
   const collection = await enquiriesCollection(), now = new Date(), _id = new ObjectId();
   const { consentAt: _consent, ...content } = data;
   const fingerprint = createHash('sha256').update(JSON.stringify(stable(content))).digest('hex');
   const document: EnquiryRecord = { _id, kind, id: _id.toHexString(), requestKey, fingerprint,
+    ...(userId ? { userId } : {}),
     reference: `DCOR-${now.toISOString().slice(0,10).replaceAll('-','')}-${_id.toHexString().toUpperCase()}`,
     data, status: 'pending', createdAt: now, updatedAt: now, revision: 1, note: '',
     notification: { state: 'pending', attempts: 0, updatedAt: now }, customerConfirmation: initialCustomerEmail(data.email),
@@ -66,9 +70,21 @@ export async function storeEnquiry(requestKey: string, data: EnquiryData) {
   catch (error) {
     if ((error as { code?: number }).code !== 11000) throw error;
     const previous = await collection.findOne({ kind, requestKey });
-    if (!previous || previous.fingerprint !== fingerprint) throw new HttpError(409, 'This submission reference was already used for different details. Reopen the form before submitting.');
+    if (!previous || previous.userId !== userId || previous.fingerprint !== fingerprint) throw new HttpError(409, 'This submission reference was already used for different details. Reopen the form before submitting.');
     return { record: previous, duplicate: true };
   }
+}
+export async function customerEnquiries(userId: string) {
+  if (!userId) throw new HttpError(401, 'Sign in to view enquiries.');
+  const collection = await enquiriesCollection();
+  return collection.find({ kind, userId }, {
+    projection: {
+      _id: 0, id: 1, reference: 1, createdAt: 1, status: 1,
+      'data.selectedFabric.name': 1, 'data.selectedFabric.color': 1, 'data.selectedFabric.quantityMetres': 1,
+      'data.designDetails.rows': 1, 'data.interest': 1, 'data.enquiryType': 1, 'data.requestPurpose': 1,
+      'data.color': 1, 'data.room': 1, 'data.measurements': 1, 'data.message': 1,
+    },
+  }).sort({ createdAt: -1, _id: -1 }).toArray();
 }
 export async function findEnquiry(id: unknown) {
   const record = await (await enquiriesCollection()).findOne({ kind, _id: enquiryId(id) });

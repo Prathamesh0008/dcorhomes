@@ -79,6 +79,18 @@ export async function listCatalogue(owner: string) {
   return rows.map(view);
 }
 
+export async function listManualCurtainDesigns(owner: string) {
+  return (await records()).find({
+    ...ownerFilter(owner),
+    $or: [
+      { design: { $type: 'object' } },
+      { 'selection.manual': { $type: 'string', $ne: '' } },
+    ],
+  }, { projection: { _id: 0, id: 1, name: 1 } })
+    .sort({ createdAt: -1, id: 1 })
+    .toArray();
+}
+
 export async function catalogueRecord(owner: string, id: string) {
   const row = await (await records()).findOne(owned(owner, id), { projection: { design: 1, selection: 1 } });
   if (!row) throw new HttpError(404, 'Design not found.');

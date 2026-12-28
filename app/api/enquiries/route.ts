@@ -12,6 +12,7 @@ import { designEnquiryDetails } from '@/lib/manual-visualizer/enquiry';
 import { enquiryRequestKey, storeEnquiry, notifyEnquiry, notifyCustomerConfirmation } from '@/lib/server/enquiry-store';
 import type { EnquiryData } from '@/lib/enquiries';
 import { logDatabaseFailure } from '@/lib/server/database-diagnostics';
+import { accountSession } from '@/lib/server/account-session';
 export const runtime = "nodejs";
 const EMAIL_PATTERN = /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/;
 export async function POST(request: NextRequest) {
@@ -108,7 +109,8 @@ export async function POST(request: NextRequest) {
         };
         if (!request.headers.get('content-type')?.startsWith('application/json')) throw new HttpError(415,'Use a JSON enquiry request.');
         await throttlePublic(request, 'enquiry', 5);
-        const saved = await storeEnquiry(requestKey, enquiry);
+        const account = await accountSession(true);
+        const saved = await storeEnquiry(requestKey, enquiry, account?.user.role === 'user' ? account.user.id : undefined);
         let record = saved.record;
         if (!saved.duplicate) {
             try { record = await notifyEnquiry(record.id); }
