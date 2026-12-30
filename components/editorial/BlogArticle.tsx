@@ -26,6 +26,14 @@ export function BlogBody({ post, children }: { post: Blog; children?: ReactNode 
   })}</>;
 }
 
+export function BlogCover({ cover, title }: { cover: string; title: string }) {
+  return (
+    <div className="mx-auto mb-10 aspect-video w-full max-w-[820px] overflow-hidden rounded-2xl bg-[#f5f0e9]">
+      <img src={cover} alt={title} className="block h-full w-full object-contain object-center" />
+    </div>
+  );
+}
+
 export function BlogArticle({ post, children, footer }: { post: Blog; children?: ReactNode; footer?: ReactNode }) {
   return <article className="mx-auto w-[90%] max-w-[1152px] break-words py-10 text-[#302119] md:py-16">
     <JsonLd data={{
@@ -40,7 +48,7 @@ export function BlogArticle({ post, children, footer }: { post: Blog; children?:
       <h1 className="my-5 text-3xl font-semibold leading-tight tracking-tight md:text-5xl">{post.title}</h1>
       <p className="text-lg leading-relaxed text-[#514339]">{post.description}</p>
       <p className="my-6 text-sm text-muted">By {post.author}{post.publishedAt && <> · <time dateTime={post.publishedAt}>{post.publishedAt.slice(0,10)}</time></>}</p>
-      <img src={post.cover} alt={post.title} className="mb-10 h-auto w-full rounded-2xl"/>
+      <BlogCover cover={post.cover} title={post.title} />
     </div>
     <BlogBody post={post}>{children}</BlogBody>
     {footer}

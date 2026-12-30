@@ -1,11 +1,11 @@
 import { GuideRecommendations } from '@/components/editorial/ContinueReading';
 import { notFound } from 'next/navigation';
 import { publishedBlog } from '@/lib/server/blogs';
-import { BlogArticle, blogMetadata } from '@/components/editorial/BlogArticle';
+import { BlogArticle, BlogCover, blogMetadata } from '@/components/editorial/BlogArticle';
 import Link from "next/link";
 import JsonLd from "@/components/seo/JsonLd";
 import { canonicalUrl, pageMetadata } from "@/lib/seo";
-import HotelGuide, { article, faqs, path, HotelCover } from "./HotelGuide";
+import HotelGuide, { article, faqs, path } from "./HotelGuide";
 
 export const dynamic = 'force-dynamic';
 const slug = path.slice('/blog/'.length);
@@ -18,7 +18,7 @@ export async function generateMetadata() {
 export default async function HotelArticle() {
   const post = await publishedBlog(slug);
   if (!post) notFound();
-  if (post.revision) return <BlogArticle post={post} footer={<GuideRecommendations />}><HotelGuide /></BlogArticle>;
+  if (post.revision) return <BlogArticle post={post} footer={<GuideRecommendations currentSlug={slug} />}><HotelGuide /></BlogArticle>;
   return (
     <article className="mx-auto w-[90%] max-w-[1152px] py-10 text-[#302119] md:py-16">
       <JsonLd data={{
@@ -41,10 +41,10 @@ export default async function HotelArticle() {
       <div className="mx-auto max-w-[820px]">
         <Link href="/blog" className="text-sm font-medium hover:underline">← Back to the blog</Link>
         <h1 className="my-8 text-4xl font-semibold leading-tight tracking-tight md:text-5xl">{article.title}</h1>
-        <HotelCover />
+        <BlogCover cover={post.cover} title={post.title} />
       </div>
       <HotelGuide />
-      <GuideRecommendations />
+      <GuideRecommendations currentSlug={slug} />
     </article>
   );
 }

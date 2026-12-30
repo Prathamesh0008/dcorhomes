@@ -1,8 +1,8 @@
-import { ContinueReading } from '@/components/editorial/ContinueReading';
+import { GuideRecommendations } from '@/components/editorial/ContinueReading';
 import BlogFaq from "@/components/editorial/BlogFaq";
 import { visibleArticles } from '@/lib/server/blog-editorial';
 import { publishedBlog } from '@/lib/server/blogs';
-import { BlogBody, blogMetadata } from '@/components/editorial/BlogArticle';
+import { BlogBody, BlogCover, blogMetadata } from '@/components/editorial/BlogArticle';
 ﻿import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import Container from '@/components/ui/Container';
@@ -250,13 +250,7 @@ export default async function Article({ params }: Context) {
 
   if (!article) notFound();
 
-  const related = articles
-    .filter(
-      (a) =>
-        article.relatedSlugs?.includes(a.slug) ||
-        (!article.relatedSlugs && a.slug !== slug),
-    )
-    .slice(0, 3);
+  const cover = post?.id.startsWith('inspiration:') ? post.cover : article.image;
 
   const sectionImages = (article.sections || []).flatMap((section) => [
     ...(section.image ? [section.image] : []),
@@ -272,7 +266,7 @@ export default async function Article({ params }: Context) {
     '@type': 'Article',
     headline: article.title,
     description: article.description,
-    image: [...new Set([article.image, ...sectionImages])].map((image) => canonicalUrl(image)),
+    image: [...new Set([cover, ...sectionImages])].map((image) => canonicalUrl(image)),
     mainEntityOfPage: canonicalUrl(`/inspiration/${slug}`),
     inLanguage: 'en-IN',
     publisher: { '@id': `${siteUrl}/#organization` },
@@ -335,17 +329,7 @@ export default async function Article({ params }: Context) {
             </p>
           )}
 
-          <div className="my-8 overflow-hidden rounded-2xl bg-[#f5f0e9] ring-1 ring-[#e8dfd5]">
-            <Image
-              src={article.image}
-              alt={article.imageAlt || 'Curtain folds and fabric detail illustrating this guide'}
-              width={1600}
-              height={900}
-              sizes="(max-width:1023px) 90vw,896px"
-              className="block h-auto w-full object-contain object-center"
-              priority
-            />
-          </div>
+          <BlogCover cover={cover} title={article.imageAlt || article.title} />
         </div>
 
         <Body>
@@ -427,7 +411,7 @@ export default async function Article({ params }: Context) {
         </div>
       </aside> */}
 
-      <ContinueReading related={related} />
+      <GuideRecommendations currentSlug={slug} />
     </Container>
   );
 }

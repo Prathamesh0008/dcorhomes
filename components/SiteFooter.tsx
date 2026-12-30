@@ -51,7 +51,8 @@ function PinterestIcon() {
 
 const socialLinks = [
   { name: 'X', href: 'https://x.com/dcorhome', Icon: XIcon },
-  { name: 'YouTube', href: '', Icon: () => <Youtube className="group-hover:text-[#FF0000]" /> },
+  // { name: 'YouTube', href: '', Icon: () => <Youtube className="group-hover:text-[#FF0000]" /> },
+  
   {
     name: 'Facebook',
     href: 'https://www.facebook.com/profile.php?id=61595957318613',
@@ -75,7 +76,7 @@ const socialLinks = [
       </Instagram>
     ),
   },
-  { name: 'Pinterest', href: '', Icon: PinterestIcon },
+  // { name: 'Pinterest', href: '', Icon: PinterestIcon },
 ];
 
 const socialClass =

@@ -2,12 +2,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight, BedDouble, Layers, Palette, Ruler, Sofa, Sun, SwatchBook, FoldVertical, PanelsTopLeft } from "lucide-react";
-import { editorialContent } from "@/lib/server/content";
+import { publishedBlogs } from "@/lib/server/blogs";
+import { visibleArticles } from "@/lib/server/blog-editorial";
 import { pageMetadata } from "@/lib/seo";
+import HomeEnquiry from "@/components/home/HomeEnquiry";
 import BlogHero from "./BlogHero";
-import VisualizerGuide, { article, path, RoomComparison } from "./ai-curtain-visualizers/VisualizerGuide";
+import VisualizerGuide, { article, path } from "./ai-curtain-visualizers/VisualizerGuide";
 
-import HotelGuide, { article as hotelArticle, path as hotelPath, HotelCover } from "./curtain-fabrics-for-hotels-and-resorts-in-India/HotelGuide";
+import HotelGuide, { article as hotelArticle, path as hotelPath } from "./curtain-fabrics-for-hotels-and-resorts-in-India/HotelGuide";
 
 const bannerSizes = new Map([
   ["best-curtain-designs-for-indian-homes-2027", { width: 874, height: 699 }],
@@ -40,31 +42,46 @@ const topics = [
 const sectionTitle = "mb-6 text-center text-sm font-bold uppercase tracking-[.09em] md:text-base";
 
 export default async function Blog() {
-  const { articles } = await editorialContent();
+  const articles = await visibleArticles();
+  const blogs = await publishedBlogs();
+  const covers = new Map(blogs.map(post => [post.slug, post.cover]));
+  const coverFor = (slug: string, fallback: string) => covers.get(slug) || fallback;
+  const hotelSlug = hotelPath.slice('/blog/'.length);
+  const visualizerSlug = path.slice('/blog/'.length);
   const slides = features.flatMap(feature => {
     const post = articles.find(article => article.slug === feature.slug);
-    return post ? [{ ...feature, image: post.image, imageAlt: post.imageAlt || post.title }] : [];
+    return post ? [{ ...feature, image: coverFor(post.slug, post.image), imageAlt: post.imageAlt || post.title }] : [];
   });
   const posts = articles.sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
   const guides = [
-    { article: hotelArticle, path: hotelPath, cover: <HotelCover />, Guide: HotelGuide },
-    { article, path, cover: <RoomComparison />, Guide: VisualizerGuide },
+    {
+      article: hotelArticle,
+      path: hotelPath,
+      cover: <Image src={coverFor(hotelSlug, hotelArticle.image)} alt={hotelArticle.imageAlt || hotelArticle.title} width={1672} height={941} sizes="(max-width: 767px) 90vw, 30vw" className="h-auto w-full rounded-lg" />,
+      Guide: HotelGuide,
+    },
+    {
+      article,
+      path,
+      cover: <Image src={coverFor(visualizerSlug, article.image)} alt={article.imageAlt || article.title} width={1672} height={941} sizes="(max-width: 767px) 90vw, 30vw" className="h-auto w-full rounded-lg" />,
+      Guide: VisualizerGuide,
+    },
     ...posts.flatMap(post => {
       const size = bannerSizes.get(post.slug);
       if (!size) return [];
       return [{
         article: post,
         path: `/inspiration/${post.slug}`,
-        cover: <Image src={post.image} alt={post.imageAlt || post.title} {...size} sizes="(max-width: 767px) 90vw, 30vw" className="h-auto w-full rounded-lg" />,
+        cover: <Image src={coverFor(post.slug, post.image)} alt={post.imageAlt || post.title} {...size} sizes="(max-width: 767px) 90vw, 30vw" className="h-auto w-full rounded-lg" />,
         Guide: null,
       }];
     }),
   ];
 
   return (
-    <div className="bg-[#fffdfa] pb-16 text-[#2e211b]">
+    <div className="bg-[#fffdfa] text-[#2e211b]">
       <BlogHero slides={slides} />
-      <div className="mx-auto w-[90%] max-w-[1440px]">
+      <div className="mx-auto w-[90%] max-w-[1440px] pb-16">
         <nav aria-label="Practical guides" className="grid grid-cols-2 gap-x-3 gap-y-6 py-9 md:grid-cols-4 md:py-12">
           {shortcuts.map(({ slug, icon: Icon, label, detail }) => (
             <Link key={slug} href={`/inspiration/${slug}`} className="group flex items-center gap-2 md:justify-center lg:gap-4">
@@ -123,7 +140,7 @@ export default async function Blog() {
               </div>
               {Guide && (
                 <details className="border-t border-[#e6dacf]">
-                  <summary className="cursor-pointer px-6 py-4 text-center text-sm font-semibold hover:underline">Read the full guide on this page</summary>
+                  {/* <summary className="cursor-pointer px-6 py-4 text-center text-sm font-semibold hover:underline">Read the full guide on this page</summary> */}
                   <div className="bg-[#fffdfa] px-4"><Guide /></div>
                 </details>
               )}
@@ -131,6 +148,7 @@ export default async function Blog() {
           ))}
         </section>
       </div>
+      <HomeEnquiry />
     </div>
   );
 }

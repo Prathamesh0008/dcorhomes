@@ -1,24 +1,18 @@
 import Link from 'next/link';
 import Image from '@/components/ui/Photograph';
 import { typography } from '@/lib/typography';
-import { visibleArticles } from '@/lib/server/blog-editorial';
-import { CURTAIN_TRENDS_SLUG, type EditorialArticle } from '@/lib/server/content';
+import { blogPath, type Blog } from '@/lib/blog';
+import { originals } from '@/lib/server/blog-originals';
+import { publishedBlogs } from '@/lib/server/blogs';
 
-const guideRecommendations = [
-  'linen-vs-velvet-curtains',
-  'layer-sheer-main-curtains',
-  CURTAIN_TRENDS_SLUG,
-];
-
-export async function GuideRecommendations() {
-  const articles = await visibleArticles();
-  const related = guideRecommendations.flatMap(slug =>
-    articles.filter(article => article.slug === slug)
-  );
+export async function GuideRecommendations({ currentSlug }: { currentSlug: string }) {
+  const originalIds = new Set(originals.map(post => post.id));
+  const blogs = await publishedBlogs();
+  const related = blogs.filter(post => originalIds.has(post.id) && post.slug !== currentSlug);
   return <ContinueReading related={related} />;
 }
 
-export function ContinueReading({ related }: { related: EditorialArticle[] }) {
+export function ContinueReading({ related }: { related: Blog[] }) {
   if (!related.length) return null;
   return (
     <section className="mx-auto mt-10 max-w-6xl border-t border-solid border-[#dedbd2] pt-10">
@@ -26,14 +20,14 @@ export function ContinueReading({ related }: { related: EditorialArticle[] }) {
 
       <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
         {related.map((item) => (
-          <Link key={item.slug} href={`/inspiration/${item.slug}`}>
-            <div className="relative aspect-[16/9] overflow-hidden rounded-xl bg-[#f5f0e9]">
+          <Link key={item.id} href={blogPath(item)} className="block">
+            <div className="relative aspect-video overflow-hidden rounded-xl bg-[#f5f0e9]">
               <Image
-                src={item.image}
-                alt={item.imageAlt || 'Curtain texture and room reference'}
+                src={item.cover}
+                alt={item.title}
                 fill
                 sizes="(max-width:639px) 90vw,448px"
-                className="object-cover object-center"
+                className="object-contain object-center"
               />
             </div>
             <h3 className="mt-5 text-[23px] font-medium">{item.title}</h3>
