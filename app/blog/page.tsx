@@ -60,7 +60,6 @@ export default async function Blog() {
       }];
     }),
   ];
-  const gridPosts = posts.filter(post => !bannerSizes.has(post.slug));
 
   return (
     <div className="bg-[#fffdfa] pb-16 text-[#2e211b]">
@@ -130,17 +129,6 @@ export default async function Blog() {
               )}
             </article>
           ))}
-          <div className="grid grid-cols-2 gap-x-4 gap-y-9 md:grid-cols-3 lg:grid-cols-5 lg:gap-x-5">
-            {gridPosts.map(post => (
-              <Link key={post.slug} href={`/inspiration/${post.slug}`} className="group">
-                <div className="relative aspect-[5/4] overflow-hidden rounded-lg bg-[#f7f3ed]">
-                  <Image src={post.image} alt={post.imageAlt || post.title} fill sizes="(max-width:767px) 45vw, (max-width:1023px) 30vw, 18vw" className="object-cover" />
-                </div>
-                <h3 className="mb-2 mt-4 text-sm font-semibold leading-snug group-hover:underline md:text-base">{post.title}</h3>
-                <span className="inline-flex items-center gap-2 text-xs text-[#73533e]">Read article <ArrowRight size={14} /></span>
-              </Link>
-            ))}
-          </div>
         </section>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { ContinueReading } from '@/components/editorial/ContinueReading';
 import BlogFaq from "@/components/editorial/BlogFaq";
 import { visibleArticles } from '@/lib/server/blog-editorial';
 import { publishedBlog } from '@/lib/server/blogs';
@@ -402,7 +403,7 @@ export default async function Article({ params }: Context) {
         </Body>
       </article>
 
-      <aside className="mx-auto mt-10 max-w-[760px] border-y border-solid border-[#dedbd2] py-7">
+      {/* <aside className="mx-auto mt-10 max-w-[760px] border-y border-solid border-[#dedbd2] py-7">
         <h2 className="text-[24px] font-medium">Put your curtain ideas into context.</h2>
 
         <p className="text-[15px] leading-7 text-muted">
@@ -424,28 +425,9 @@ export default async function Article({ params }: Context) {
             Send a fabric enquiry
           </Link>
         </div>
-      </aside>
+      </aside> */}
 
-      <section className="mx-auto mt-10 max-w-6xl border-t border-solid border-[#dedbd2] pt-10">
-        <h2 className={typography.card}>Continue reading</h2>
-
-        <div className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-          {related.map((item) => (
-            <Link key={item.slug} href={`/inspiration/${item.slug}`}>
-              <div className="relative aspect-[16/9] overflow-hidden rounded-xl bg-[#f5f0e9]">
-                <Image
-                  src={item.image}
-                  alt={item.imageAlt || 'Curtain texture and room reference'}
-                  fill
-                  sizes="(max-width:639px) 90vw,448px"
-                  className="object-cover object-center"
-                />
-              </div>
-              <h3 className="mt-5 text-[23px] font-medium">{item.title}</h3>
-            </Link>
-          ))}
-        </div>
-      </section>
+      <ContinueReading related={related} />
     </Container>
   );
 }

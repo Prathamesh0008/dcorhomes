@@ -99,13 +99,14 @@ export default function SiteFooter({
   const exploreLinks = [
     ['/about', 'About Us'],
     ['/contact', 'Contact Us'],
-    ...(signedIn
-      ? [['/account', 'My Account']]
-      : [['/login', 'Login']]),
+    // ...(signedIn
+    //   ? [['/account', 'My Account']]
+    //   : 
+    //   [['/login', 'Login']]),
     ['/collections', 'The fabric library'],
     ['/studio', 'Design your curtains'],
     ['/measure', 'Size Guide'],
-    ['/inspiration', 'Inspiration'],
+    // ['/inspiration', 'Inspiration'],
     ['/designs', 'Your saved designs'],
   ];
 

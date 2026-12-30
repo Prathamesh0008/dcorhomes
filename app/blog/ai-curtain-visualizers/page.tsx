@@ -1,3 +1,4 @@
+import { GuideRecommendations } from '@/components/editorial/ContinueReading';
 import { notFound } from 'next/navigation';
 import { publishedBlog } from '@/lib/server/blogs';
 import { BlogArticle, blogMetadata } from '@/components/editorial/BlogArticle';
@@ -17,7 +18,7 @@ export async function generateMetadata() {
 export default async function VisualizerArticle() {
   const post = await publishedBlog(slug);
   if (!post) notFound();
-  if (post.revision) return <BlogArticle post={post}><VisualizerGuide /></BlogArticle>;
+  if (post.revision) return <BlogArticle post={post} footer={<GuideRecommendations />}><VisualizerGuide /></BlogArticle>;
   return (
     <article className="mx-auto w-[90%] max-w-[1152px] py-10 text-[#302119] md:py-16">
       <JsonLd data={{
@@ -43,6 +44,7 @@ export default async function VisualizerArticle() {
         <RoomComparison />
       </div>
       <VisualizerGuide />
+      <GuideRecommendations />
     </article>
   );
 }

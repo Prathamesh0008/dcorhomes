@@ -26,7 +26,7 @@ export function BlogBody({ post, children }: { post: Blog; children?: ReactNode 
   })}</>;
 }
 
-export function BlogArticle({ post, children }: { post: Blog; children?: ReactNode }) {
+export function BlogArticle({ post, children, footer }: { post: Blog; children?: ReactNode; footer?: ReactNode }) {
   return <article className="mx-auto w-[90%] max-w-[1152px] break-words py-10 text-[#302119] md:py-16">
     <JsonLd data={{
       '@context': 'https://schema.org', '@type': 'Article', headline: post.title,
@@ -43,5 +43,6 @@ export function BlogArticle({ post, children }: { post: Blog; children?: ReactNo
       <img src={post.cover} alt={post.title} className="mb-10 h-auto w-full rounded-2xl"/>
     </div>
     <BlogBody post={post}>{children}</BlogBody>
+    {footer}
   </article>;
 }
