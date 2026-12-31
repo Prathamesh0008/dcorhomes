@@ -7,9 +7,9 @@ import { visibleArticles } from "@/lib/server/blog-editorial";
 import { pageMetadata } from "@/lib/seo";
 import HomeEnquiry from "@/components/home/HomeEnquiry";
 import BlogHero from "./BlogHero";
-import VisualizerGuide, { article, path } from "./ai-curtain-visualizers/VisualizerGuide";
+import { article, path } from "./ai-curtain-visualizers/VisualizerGuide";
 
-import HotelGuide, { article as hotelArticle, path as hotelPath } from "./curtain-fabrics-for-hotels-and-resorts-in-India/HotelGuide";
+import { article as hotelArticle, path as hotelPath } from "./curtain-fabrics-for-hotels-and-resorts-in-India/HotelGuide";
 
 const bannerSizes = new Map([
   ["best-curtain-designs-for-indian-homes-2027", { width: 874, height: 699 }],
@@ -58,13 +58,11 @@ export default async function Blog() {
       article: hotelArticle,
       path: hotelPath,
       cover: <Image src={coverFor(hotelSlug, hotelArticle.image)} alt={hotelArticle.imageAlt || hotelArticle.title} width={1672} height={941} sizes="(max-width: 767px) 90vw, 30vw" className="h-auto w-full rounded-lg" />,
-      Guide: HotelGuide,
     },
     {
       article,
       path,
       cover: <Image src={coverFor(visualizerSlug, article.image)} alt={article.imageAlt || article.title} width={1672} height={941} sizes="(max-width: 767px) 90vw, 30vw" className="h-auto w-full rounded-lg" />,
-      Guide: VisualizerGuide,
     },
     ...posts.flatMap(post => {
       const size = bannerSizes.get(post.slug);
@@ -73,7 +71,6 @@ export default async function Blog() {
         article: post,
         path: `/inspiration/${post.slug}`,
         cover: <Image src={coverFor(post.slug, post.image)} alt={post.imageAlt || post.title} {...size} sizes="(max-width: 767px) 90vw, 30vw" className="h-auto w-full rounded-lg" />,
-        Guide: null,
       }];
     }),
   ];
@@ -124,7 +121,7 @@ export default async function Blog() {
 
         <section>
           <h2 className={sectionTitle}>Latest articles</h2>
-          {guides.map(({ article, path, cover, Guide }) => (
+          {guides.map(({ article, path, cover }) => (
             <article key={path} className="mb-10 overflow-hidden rounded-lg bg-[#f7f3ed]">
               <div className="grid items-center md:grid-cols-[minmax(240px,32%)_1fr]">
                 <Link href={path}>{cover}</Link>
@@ -138,12 +135,6 @@ export default async function Blog() {
                   </Link>
                 </div>
               </div>
-              {Guide && (
-                <details className="border-t border-[#e6dacf]">
-                  {/* <summary className="cursor-pointer px-6 py-4 text-center text-sm font-semibold hover:underline">Read the full guide on this page</summary> */}
-                  <div className="bg-[#fffdfa] px-4"><Guide /></div>
-                </details>
-              )}
             </article>
           ))}
         </section>

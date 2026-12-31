@@ -8,7 +8,7 @@ Edit `data/site/seo.json`. `pages` uses actual paths such as `/`, `/collections`
 
 For homepage changes, edit the `/` entry. `defaultTitle`/`description` are layout fallbacks. Global `socialImage` and `socialImageAlt` supply sharing defaults. There is no fixed social account handle or fabricated logo/photo.
 
-`canonicalOrigin` is the approved public HTTPS origin, currently `https://dcorhomes.vercel.app`. An optional server-only `SEO_SITE_URL` overrides it for controlled domain changes. Neither value should contain a path, credentials, query or localhost. Authentication's SITE_URL remains separate and was not changed. Invalid canonical configuration fails prebuild instead of silently emitting localhost or noindexing all Production pages.
+`canonicalOrigin` is the approved public HTTPS origin, currently `https://www.dcorhome.com/`. An optional server-only `SEO_SITE_URL` overrides it for controlled domain changes. Neither value should contain a path, credentials, query or localhost. Authentication's SITE_URL remains separate and was not changed. Invalid canonical configuration fails prebuild instead of silently emitting localhost or noindexing all Production pages.
 
 If adopting an owned custom domain: verify DNS/Vercel domain ownership first, update the canonical origin/override consistently, arrange genuine old-domain redirects in Vercel, rebuild, and inspect live canonicals/sitemap. Never redirect unowned domains or fabricate redirects for routes that did not change. Production should keep `indexingEnabled: true`; Preview/development are automatically noindex according to VERCEL_ENV. Do not disable the Production flag merely to make a build pass.
 
@@ -44,7 +44,7 @@ After deployment, inspect the rendered homepage, one article, collections, a dem
 
 ## Google Search Console: owner action
 
-For the current Vercel subdomain, create a **URL-prefix property** for `https://dcorhomes.vercel.app/`; you do not own the whole `vercel.app` domain. Use Google's verification token via the optional `GOOGLE_SITE_VERIFICATION` server variable, rebuild/publish with approval, then complete verification. The token creates the supported metadata verification tag; it is not an API credential. For a future owned custom domain, a Domain property can use the owner's DNS TXT verification.
+For the current Vercel subdomain, create a **URL-prefix property** for `https://www.dcorhome.com/`; you do not own the whole `vercel.app` domain. Use Google's verification token via the optional `GOOGLE_SITE_VERIFICATION` server variable, rebuild/publish with approval, then complete verification. The token creates the supported metadata verification tag; it is not an API credential. For a future owned custom domain, a Domain property can use the owner's DNS TXT verification.
 
 Submit `/sitemap.xml`. Inspect `/`, `/collections`, `/studio`, `/contact` and one new guide; inspect category/product URLs only when real eligible inventory exists. Check selected versus declared canonical, indexed/excluded status, crawl errors and query/page performance. Monitor field CWV when enough data exists. No ownership, indexed status, impressions, clicks, rankings or RUM data has been accessed in this task.
 

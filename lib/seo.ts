@@ -25,7 +25,9 @@ export function pageMetadata(title: string, description: string, path: string, o
   const branded = title.includes('| Dcorhome') ? title : `${title} | Dcorhome`;
   const image = override.image || options.image || seo.socialImage;
   const alt = override.imageAlt || options.imageAlt || seo.socialImageAlt;
-  const index = options.index !== false && indexingAllowed();
+  const localSeoPreview = (path === '/' || path === '/blog') && process.env.NODE_ENV === 'development'
+    && !process.env.VERCEL_ENV && seo.indexingEnabled;
+  const index = options.index !== false && (indexingAllowed() || localSeoPreview);
   return { title: { absolute: branded }, description, alternates: { canonical: canonicalUrl(path) },
     robots: { index, follow: options.index === false || index, googleBot: { index, follow: options.index === false || index, 'max-image-preview': 'large' } },
     openGraph: { title: branded, description: override.socialDescription || description, url: canonicalUrl(path), siteName: seo.siteName, locale: 'en_IN', type: options.type || 'website', images: [{ url: canonicalUrl(image), alt }] },
