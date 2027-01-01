@@ -1,23 +1,43 @@
+import { sunlitBedroomForeground, sunlitBedroomOpening } from './sunlit-bedroom-sheer';
+
 type Point = [x: number, y: number];
 type PhotoSheerOpening = Point[] | {path:string; bounds:[left:number,top:number,right:number,bottom:number]};
-type PhotoSheerMask = { openings: PhotoSheerOpening[]; foreground?: string[] };
+type PhotoSheerMask = {
+ openings: PhotoSheerOpening[];
+ foreground?: string[];
+ useAfterFolds?: boolean;
+ betweenPanels?: PhotoSheerOpening[];
+ // Hero-08 voile fitted to the entire opening, including areas behind the main panels.
+ fullWindowVoile?: string;
+};
 
 // Window openings and foreground silhouettes on the original room photos.
 // Coordinates share the existing 600 x 450 hero-mask reference space.
 export const heroSheerMasks: Partial<Record<string, PhotoSheerMask>> = {
  'hero-01': {
+  // Only the exposed voile in the registered After photo, from track to hem.
+  useAfterFolds:true,
   openings: [
-   [[153,58],[400,76],[400,243],[153,250]],
-   [[537,89],[600,94],[600,209],[537,210]],
+   [[158,35.5],[395.5,54.6],[394,234],[300,239],[226,246],[226,255],[159,258]],
+   [[541,76.5],[600,81],[600,211],[541.5,212]],
   ],
  },
  'hero-02': {
-  openings: [[[135,30],[259,62],[259,263],[135,270]]],
-  foreground: [
-   'M173.44 339.38 L183.75 301.88 Q197.81 287.81 215.63 262.5 Q225 249.38 253.13 247.5 L280.31 243.75 V339.38Z',
+  fullWindowVoile:'/images/manual-visualizer/atelier-v2/rooms/hero-02/voile.webp',
+  // The Studio After photo is usable only between the two opaque panels.
+  betweenPanels: [
+   {path:'M136.88 0 H222 L255.94 8.44 L253.13 247.5 Q232 251 220 264 Q202 284 188 301 L141.56 309 Z',bounds:[136,0,256,309]},
   ],
+  openings: [sunlitBedroomOpening],
+  foreground: sunlitBedroomForeground,
  },
  'hero-03': {
+  fullWindowVoile:'/images/manual-visualizer/atelier-v2/rooms/hero-03/voile.webp',
+  betweenPanels: [
+   [[107.81,0],[190.31,0],[186.56,344.06],[103.13,354.38]],
+   [[370.31,0],[395,0],[411.56,8.44],[414.38,319.69],[373.13,327.19]],
+   [[505.31,64.69],[528.75,77.81],[530.63,305.63],[510.94,310.31]],
+  ],
   openings: [
    {path:'M 45 356 L 54 18 Q 56 5 60 0 H 163 Q 217 30 218 100 L 215 337 Z',bounds:[45,0,218,356]},
    {path:'M 344 325 L 343 62 Q 345 22 368 21 Q 403 24 418 88 V 318 Z',bounds:[343,21,418,325]},
@@ -38,6 +58,7 @@ export const heroSheerMasks: Partial<Record<string, PhotoSheerMask>> = {
  },
  'hero-05': {
   openings: [[[344,57],[524,34],[524,298],[344,282]]],
+  betweenPanels: [[[349.69,16.88],[438,0],[517.5,0],[515.63,319.69],[350.63,305]]],
   foreground: [
    'M437.81 189.38 L441.56 165.94 L449.06 152.81 Q446.25 128.44 465 129.38 Q477.19 128.44 475.31 158.44 L505.31 168.75 L513.75 163.13 L523.13 137.81 L529.69 138.75 L524.06 157.5 L510.94 182.81 Q491.25 186.56 484.69 180 L480.94 195.94 Q493.13 219.38 496.88 320.63 L451.88 318.75 L445.31 238.13 L452.81 201.56Z',
    'M318.75 339.38 V247.5 Q377.81 246.56 386.25 284.06 L395.63 303.75 Q454.69 293.44 486.56 315 V337.5Z',
@@ -47,6 +68,10 @@ export const heroSheerMasks: Partial<Record<string, PhotoSheerMask>> = {
   openings: [
    [[168,81],[205,66],[205,228],[168,230]],
    [[295,42],[449,0],[449,300],[295,264]],
+  ],
+  betweenPanels: [
+   [[173.44,76.88],[203.44,66.56],[201.56,219.38],[188,219.38],[188,230],[169.69,230]],
+   [[302.81,31.88],[405,0],[443.44,0],[441.56,308.44],[300,281]],
   ],
   foreground: [
    'M351.56 294.38 L360.94 273.75 L354.38 248.44 L352.5 207.19 Q345.94 177.19 353.44 165 L367.5 152.81 Q361.88 130.31 375.94 130.31 Q399.38 129.38 385.31 143.44 L385.31 153.75 L379.69 159.38 L385.31 181.88 H397.5 V190.31 H387.19 L396.56 252.19 L376.88 289.69 L380.63 302.81Z',
@@ -59,6 +84,11 @@ export const heroSheerMasks: Partial<Record<string, PhotoSheerMask>> = {
    [[222,39],[391,72],[391,264],[222,254]],
    [[494,93],[556,85],[556,215],[494,221]],
   ],
+  betweenPanels: [
+   [[0,0],[8.44,0],[8.44,240.94],[0,240]],
+   [[225,21.56],[388.13,58.13],[384.38,218.44],[353,274],[225,262.5]],
+   [[480.94,79.69],[500,84],[557,76],[557,222],[481.88,216]],
+  ],
   foreground: [
    'M202.5 298.13 L209.06 264.38 Q248.44 236.25 302.81 253.13 L303.75 242.81 L306.56 227.81 L299.06 225 L296.25 208.13 L300.94 207.19 L304.69 210 Q303.75 190.31 314.06 190.31 Q324.38 189.38 326.25 207.19 L330 218.44 L324.38 226.88 L328.13 259.69 L321.56 260.63 L320.63 291.56Z',
    'M343.13 290.63 L353.44 248.44 Q354.38 240.94 371.25 242.81 L372.19 233.44 L384.38 230.63 L385.31 218.44 L427.5 216.56 L481.88 214.69 L522.19 212.81 L530.63 231.56 L539.06 224.06 L562.5 220.31 V290.63Z',
@@ -70,12 +100,21 @@ export const heroSheerMasks: Partial<Record<string, PhotoSheerMask>> = {
    [[269,30],[332,52],[332,299],[269,310]],
    [[448,84],[484,95],[484,281],[448,288]],
   ],
+  betweenPanels: [
+   [[63.75,0],[138.75,0],[135,331.88],[68.44,340.31]],
+   [[271.88,0],[331.88,19.69],[328.13,303.75],[276.56,312.19]],
+   [[450,76.88],[457,73],[483.75,80.63],[484.69,283.13],[450,291.56]],
+  ],
 
  },
  'hero-09': {
   openings: [
    {path:'M 0 0 H 103 Q 134 13 139 48 L 137 248 L 0 254 Z',bounds:[0,0,139,254]},
    {path:'M 194 239 L 193 54 Q 195 5 234 3 Q 281 5 295 67 L 296 229 Z',bounds:[193,3,296,239]},
+  ],
+  betweenPanels: [
+   [[43.13,0],[117.19,0],[112.5,248.44],[43.13,253.13]],
+   [[219.38,0],[264,0],[283.13,6.56],[280.31,230.63],[221.25,239.06]],
   ],
   foreground: [
    'M133.13 258.75 L144.38 207.19 L143.44 195.94 Q119.06 199.69 141.56 157.5 L152.81 145.31 Q139.69 124.69 161.25 121.88 Q173.44 120 177.19 147.19 L188.44 190.31 L182.81 200.63 L188.44 255.94Z',
@@ -86,6 +125,10 @@ export const heroSheerMasks: Partial<Record<string, PhotoSheerMask>> = {
   openings: [
    [[139,42],[334,64],[334,258],[139,273]],
    [[434,66],[470,54],[470,190],[435,201]],
+  ],
+  betweenPanels: [
+   [[143.44,23.44],[330,51.56],[326.25,252.19],[305,262],[145.31,273]],
+   [[436.88,53.44],[474,40],[474,225],[437.81,230.63]],
   ],
   foreground: [
    'M96.56 288.75 L97.5 239.06 L109.69 235.31 Q107.81 222.19 119.06 222.19 Q119.06 208.13 135.94 210.94 L154.69 204.38 L162.19 202.5 L160.31 197.81 L155.63 196.88 Q157.5 173.44 172.5 180 L177.19 185.63 L176.25 200.63 L189.38 209.06 Q208.13 202.5 205.31 219.38 L202.5 237.19 L192.19 273.75 L189.38 292.5Z',

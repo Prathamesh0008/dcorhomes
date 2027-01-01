@@ -15,7 +15,9 @@ function matches(row:Indexed,q:SwatchQuery,exclude?:FacetKey){
 }
 // Pure catalogue projection: filtering, faceting, sorting and paging need no persistence.
 export function memorySwatchSearch(records:FabricRecord[],q:SwatchQuery,displayIds?:ReadonlyMap<string,string>):SwatchResult{
- const rows=indexSwatches(records,displayIds),facets={} as SwatchResult['facets'];
+ const { layer } = q;
+ const fabrics = layer ? records.filter(f => f.usage.includes(layer)) : records;
+ const rows=indexSwatches(fabrics,displayIds),facets={} as SwatchResult['facets'];
  for(const key of facetKeys){const counts=new Map<string,number>();for(const row of rows.filter(r=>matches(r,q,key)))for(const value of row.facets[key])counts.set(value,(counts.get(value)||0)+1);facets[key]=[...counts].map(([value,count])=>({value,count})).sort((a,b)=>a.value.localeCompare(b.value));}
  const selected=rows.filter(r=>matches(r,q));selected.sort((a,b)=>{if(q.sort==='newest'&&(a.published===null)!==(b.published===null))return a.published===null?1:-1;const av=q.sort==='newest'?a.published??0:a[q.sort],bv=q.sort==='newest'?b.published??0:b[q.sort];return ((typeof av==='number'&&typeof bv==='number'?av-bv:String(av).localeCompare(String(bv)))*(q.direction==='desc'?-1:1))||a.id.localeCompare(b.id);});
  const total=selected.length,pages=Math.max(1,Math.ceil(total/q.pageSize)),page=Math.min(q.page,pages);

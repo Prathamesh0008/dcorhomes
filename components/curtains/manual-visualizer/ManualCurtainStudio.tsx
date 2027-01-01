@@ -1,3 +1,4 @@
+//components\curtains\manual-visualizer\ManualCurtainStudio.tsx
 "use client";
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';

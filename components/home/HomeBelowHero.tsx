@@ -256,15 +256,6 @@ export default async function HomeBelowHero() {
               </details>
             ))}
           </div>
-
-          <div className="mt-6 text-center">
-            <Link
-              href="/faq"
-              className="underline underline-offset-4"
-            >
-              View all FAQs
-            </Link>
-          </div>
         </Container>
       </section>
 

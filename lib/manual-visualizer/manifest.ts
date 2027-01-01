@@ -48,7 +48,13 @@ export const studioPhotoScenes:RoomScene[]=heroComparisonSlides.map(slide=>({
  width:1448,
  height:1086,
  provenance:'Original homepage curtain concept pair',
- photo:{after:slide.id==='hero-03'?archedStudioPhotos+'/after.webp':slide.afterSrc,mainMask:heroCurtainMasks[slide.id]},
+ photo:{
+  // Keep the original fold lighting for fabric selections in the bedroom.
+  ...(slide.id==='hero-02'
+   ?{after:'/images/manual-visualizer/atelier-v2/rooms/hero-02/after.webp',foldSource:slide.afterSrc}
+   :{after:slide.id==='hero-03'?archedStudioPhotos+'/after.webp':slide.afterSrc}),
+  mainMask:heroCurtainMasks[slide.id],
+ },
 }));
 export const scenes:RoomScene[]=[
  ...studioPhotoScenes,

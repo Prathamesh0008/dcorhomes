@@ -1,6 +1,6 @@
 import type { FabricRecord } from '@/lib/curtains/catalogue';
 import { scenes, rendererVersion, constructions, type Scene, type ConstructionAssets } from './manifest';
-import { mainPreviewSelection, photoSheerSelection, resolveLayer, usesLakesideReference, validateDesign, type VisualizerDesign } from './model';
+import { mainPreviewSelection, photoSheerSelection, resolveLayer, usesOriginalAfter, validateDesign, type VisualizerDesign } from './model';
 import { renderCapability, type Rect } from './types';
 import { drapePanels, resolveFloorLengthDrape } from './floor-length-layouts';
 import { loadImage } from './image-cache';
@@ -51,7 +51,7 @@ function layerRequest(selection:VisualizerDesign['main'],key:'main'|'sheer',reco
  return {key,material,hex,texturePath,construction,regions,cacheKey,width,height,backlit:key==='sheer',hasShadeTint:material.colorMode==='tint'||Boolean(variant?.hexPreview)};
 }
 
-type LayerRequest=ReturnType<typeof layerRequest>;
+type LayerRequest=ReturnType<typeof layerRequest> & {registeredSheer?:string};
 function cachedLayer(cacheKey:string){
  const cached=layerCache.get(cacheKey);
  if(cached){layerCache.delete(cacheKey);layerCache.set(cacheKey,cached);}
@@ -67,11 +67,11 @@ function regionPixels(region:Rect,width:number,height:number){
 }
 
 async function renderLayer(request:LayerRequest,signal?:AbortSignal){
- const {key,material,hex,texturePath,construction,regions,cacheKey,width,height,backlit,hasShadeTint}=request;
+ const {key,material,hex,texturePath,construction,regions,cacheKey,width,height,backlit,hasShadeTint,registeredSheer}=request;
  const cached=cachedLayer(cacheKey);
  if(cached)return cached;
  const [foldImage,maskImage,textureImage,opacityImage,patternImage]=await Promise.all([
-  loadImage(construction.fold),loadImage(construction.mask),loadImage(texturePath),
+  loadImage(registeredSheer??construction.fold),registeredSheer?null:loadImage(construction.mask),loadImage(texturePath),
   material.opacityMap?loadImage(material.opacityMap):null,
   material.patternTexture?loadImage(material.patternTexture):null,
  ]);
@@ -85,12 +85,13 @@ async function renderLayer(request:LayerRequest,signal?:AbortSignal){
  const inspectLuminance=wovenPattern||(!backlit&&tinted&&material.surface==='patterned');
  let mean=0;if(inspectLuminance)for(let i=0;i<texture.length;i+=4)mean+=(.2126*texture[i]+.7152*texture[i+1]+.0722*texture[i+2])/65536;
  const repeat=Math.max(12,material.repeat*width/1280);
+ const photo=registeredSheer?pixels(foldImage,width,height):null;
  try{
   for(const [index,region] of regions.entries()){
    check(signal);
    const {x0,y0,w,h}=regionPixels(region,width,height);
-   const fold=drapePixels(foldImage,construction,w,h,index===1);
-   const mask=drapePixels(maskImage,construction,w,h,index===1);
+   const fold=photo??drapePixels(foldImage,construction,w,h,index===1);
+   const mask=maskImage?drapePixels(maskImage,construction,w,h,index===1):null;
    const frame=result.context.createImageData(w,h);
    // Use the same material texture repeat at every panel width.
    for(let y=0;y<h;y++){
@@ -100,11 +101,12 @@ async function renderLayer(request:LayerRequest,signal?:AbortSignal){
     const patternRow=(Math.floor(textureY)&255)*256;
     for(let x=0;x<w;x++){
      const i=(y*w+x)*4,lx=Math.max(0,x-2),rx=Math.min(w-1,x+2);
-     const alpha=mask[i]/255;
+     const alpha=mask?mask[i]/255:1;
      if(!alpha)continue;
-     const light=fold[i]/255;
-     const left=fold[(y*w+lx)*4]/255;
-     const right=fold[(y*w+rx)*4]/255;
+     const f=photo?((y0+y)*width+x0+x)*4:i;
+     const light=fold[f]/255;
+     const left=fold[f+(lx-x)*4]/255;
+     const right=fold[f+(rx-x)*4]/255;
      const textureX=x/repeat*256+(left-right)*36;
      const u=mirroredCoordinate(textureX),t=(v*256+u)*4;
      const sample=inspectLuminance ? .2126*texture[t]+.7152*texture[t+1]+.0722*texture[t+2] : 0;
@@ -112,6 +114,19 @@ async function renderLayer(request:LayerRequest,signal?:AbortSignal){
      // whose motifs would otherwise be removed by local weave normalization.
      const thread=embroidery?embroidery[(patternRow+(Math.floor(textureX)&255))*4+3]/255
       :wovenPattern?clamp((mean-sample-2)*.038,0,.72):0;
+     const density=opacity?opacity[t]/255:1;
+     if(photo){
+      // The registered voile already transmits the view. Modulate its folds
+      // with the chosen weave and shade, retaining the daylight highlights.
+      const grain=1+(detail![v*256+u]-1)*.32;
+      for(let c=0;c<3;c++){
+       const shade=hasShadeTint?srgb(rgb[c]):texture[t+c];
+       const tint=1+(shade-240)/340;
+       frame.data[i+c]=photo[f+c]*tint*grain*(1-.32*thread);
+      }
+      frame.data[i+3]=photo[f+3]*fabricOpacity*(.82+.18*density);
+      continue;
+     }
      const weave=!backlit&&detail?material.surface==='patterned'
       ?clamp(1+(sample/Math.max(8,mean)-1)*.75,.5,1.5)
       :1+(detail[v*256+u]-1)*material.textureStrength:1;
@@ -127,7 +142,6 @@ async function renderLayer(request:LayerRequest,signal?:AbortSignal){
       const color=tinted||(backlit&&hasShadeTint)?rgb[c]:linearChannel[texture[t+c]];
       frame.data[i+c]=srgb(clamp(color*lighting));
      }
-     const density=opacity?opacity[t]/255:1;
      const diffuseCoverage=density*(2-density);
      // Keep transmission even through the densest folds and retain soft mask edges.
      const coverage=backlit ? Math.min(.74,.32+.61*diffuseCoverage+.15*foldContrast)*(1-thread)+.84*thread
@@ -184,18 +198,19 @@ async function compose(request:DesignRequest,signal?:AbortSignal){
  check(signal);return paint(request,base,sheerImage,mainImage,shadow,occlusion);
 }
 
-async function photoWithVoile(scene:Scene,room:HTMLImageElement,width:number,height:number,selection:VisualizerDesign['sheer'],records:FabricRecord[],signal?:AbortSignal){
+async function photoWithVoile(scene:Scene,room:HTMLImageElement,width:number,height:number,selection:VisualizerDesign['sheer'],records:FabricRecord[],hasMain:boolean,signal?:AbortSignal){
  const mask=heroSheerMasks[scene.id];
  if(!mask)return null;
  const {material,variant,hex}=resolveLayer(selection,records);
  const texturePath=material.colorMode==='tint'?material.texture:variant?.textureImage;
  if(!texturePath)throw Error('A preview for this fabric shade is not available yet.');
- const cacheKey=JSON.stringify([rendererVersion,scene.id,'sheer-background',material,texturePath,hex,width,height]);
+ const exposed=hasMain?mask.betweenPanels:undefined;
+ const cacheKey=JSON.stringify([rendererVersion,scene.id,'sheer-background',Boolean(exposed),material,texturePath,hex,width,height]);
  const cached=cachedLayer(cacheKey);
  if(cached)return cached;
 
  const openings=new Path2D();
- const regions=mask.openings.map(opening=>{
+ const regions=(exposed??mask.openings).map(opening=>{
   let left:number,top:number,right:number,bottom:number;
   if(Array.isArray(opening)){
    const xs=opening.map(([x])=>x),ys=opening.map(([,y])=>y);
@@ -211,8 +226,13 @@ async function photoWithVoile(scene:Scene,room:HTMLImageElement,width:number,hei
   return {x:left/heroMaskSize.width,y:top/heroMaskSize.height,
    width:(right-left)/heroMaskSize.width,height:(bottom-top)/heroMaskSize.height};
  });
- const voile=await renderLayer({
+ // Plain ivory already includes the transmitted daylight in these homepage photos.
+ // Keep its photographed folds intact. Other swatches still apply their weave and shade.
+ const homepageVoile=exposed && !mask.fullWindowVoile;
+ const plainIvory=homepageVoile && selection.materialId==='library-sheer-plain-voile' && selection.variantId==='soft-ivory';
+ const voile=plainIvory ? await loadImage(scene.photo!.after) : await renderLayer({
   key:'sheer',material,hex,texturePath,construction:constructions.sheer,
+  registeredSheer:exposed||mask.useAfterFolds?scene.photo?.after:mask.fullWindowVoile,
   regions,cacheKey:cacheKey+'-voile',width,height,backlit:true,hasShadeTint:material.colorMode==='tint'||Boolean(variant?.hexPreview),
  },signal);
  check(signal);
@@ -242,7 +262,7 @@ async function photoWithVoile(scene:Scene,room:HTMLImageElement,width:number,hei
    context.putImageData(frame,0,0);
   }
  }
- if(mask.foreground)drawInside(new Path2D(mask.foreground.join(' ')),room);
+ if((!exposed||homepageVoile)&&mask.foreground)drawInside(new Path2D(mask.foreground.join(' ')),room);
  remember(cacheKey,canvas);
  return canvas;
 }
@@ -258,20 +278,20 @@ async function composePhoto(design:VisualizerDesign,records:FabricRecord[],scene
  const outputWidth=Math.max(1,Math.min(scene.width,Math.round(width)));
  const w=lakeside?scene.width:outputWidth,h=Math.round(w*scene.height/scene.width);
  const [room,after,texture]=await Promise.all([
-  loadImage(usesLakesideReference(design)?photo.after:scene.base!).then(async room=>{
+  loadImage(usesOriginalAfter(design)?photo.after:scene.base!).then(async room=>{
    if(room.naturalWidth!==scene.width||room.naturalHeight!==scene.height){
     throw Error('The room photographs no longer match the registered curtain geometry.');
    }
    return room;
   }),
-  choice?loadImage(photo.after):null,
+  choice?loadImage(photo.foldSource??photo.after):null,
   texturePath?loadImage(texturePath):null,
  ]);
  check(signal);
  if(after&&(after.naturalWidth!==scene.width||after.naturalHeight!==scene.height)){
   throw Error('The room photographs no longer match the registered curtain geometry.');
  }
- const original=sheer ? (await photoWithVoile(scene,room,w,h,sheer,records,signal))??room : room;
+ const original=sheer ? (await photoWithVoile(scene,room,w,h,sheer,records,Boolean(choice),signal))??room : room;
  check(signal);
  const result=surface(w,h);
  function finish(){

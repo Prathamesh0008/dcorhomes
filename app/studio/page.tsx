@@ -1,3 +1,4 @@
+// app\studio\page.tsx
 import { Suspense } from 'react';
 import ManualCurtainStudio from '@/components/curtains/manual-visualizer/ManualCurtainStudio';
 import Link from 'next/link';

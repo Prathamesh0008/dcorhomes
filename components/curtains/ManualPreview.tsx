@@ -1,3 +1,4 @@
+// components\curtains\ManualPreview.tsx
 "use client";
 import { useFabricRecords } from '@/components/curtains/FabricCatalogueProvider';
 import { memo, useEffect, useRef, useState } from 'react';

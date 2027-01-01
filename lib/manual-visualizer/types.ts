@@ -24,7 +24,7 @@ export type RoomScene = {
   base?:string; thumbnail?:string; previewSupport?:'base-only'|'fitted'; previewNotice?:string;
   provisional?:boolean; width:number; height:number; provenance:string;
   window?:Rect;
-  photo?:{after:string; mainMask?:{panels:string[];cutouts?:string[]}};
+  photo?:{after:string; foldSource?:string; mainMask?:{panels:string[];cutouts?:string[]}};
   drape?:FloorLengthDrape;
   construction?:{main:CurtainLayer;sheer:CurtainLayer}; shadow?:string; occlusion?:string;
   foreground?:Foreground;
